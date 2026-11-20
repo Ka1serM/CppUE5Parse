@@ -100,7 +100,7 @@ public:
             return localToWorld(word / 4)[word % 4];
         if ((name == "Primitive_WorldToLocal" || name == "Primitive_RelativeWorldToLocal") && word < 16)
             return worldToLocal(word / 4)[word % 4];
-        //! The GPUScene primitive record stores each transform as the three float4 rows that GetPrimitiveData transposes, so row r holds column r of the UE matrix.
+        //! The GPUScene primitive record stores each transform as three float4 rows that GetPrimitiveData transposes: row r is column r.
         if (name == "Primitive_LocalToWorld_Transposed" && word < 12)
             return localToWorld(word % 4)[word / 4];
         if (name == "Primitive_WorldToLocal_Transposed" && word < 12)
@@ -214,6 +214,11 @@ public:
         const ShaderReflection::Binding* binding = reflection.texture(reg);
         const std::string name = binding != nullptr ? binding->name : "t" + std::to_string(reg);
         std::array<ExprId, 4> result{};
+        if (const BoundTexture* slot = boundTexture(name); slot != nullptr && slot->uniform) {
+            for (uint32_t c = 0; c < 4; ++c)
+                result[c] = graph.constant((*slot->uniform)[c]);
+            return result;
+        }
         if (name.starts_with("Material_TextureCube_")) {
             result.fill(graph.constant(0.0f));
             return result;
@@ -341,12 +346,24 @@ private:
 
     static constexpr std::string_view materialTexture2D = "Material_Texture2D_";
 
+    static constexpr std::array<std::pair<std::string_view, runtime::EMaterialTextureParameterType>, 5> materialTextures{{
+        {materialTexture2D, runtime::EMaterialTextureParameterType::Standard2D},
+        {"Material_TextureCube_", runtime::EMaterialTextureParameterType::Cube},
+        {"Material_Texture2DArray_", runtime::EMaterialTextureParameterType::Array2D},
+        {"Material_TextureCubeArray_", runtime::EMaterialTextureParameterType::ArrayCube},
+        {"Material_VolumeTexture_", runtime::EMaterialTextureParameterType::Volume},
+    }};
+
     const BoundTexture* boundTexture(const std::string_view name) const {
-        uint32_t index = 0;
-        const std::string_view digits = name.substr(materialTexture2D.size());
-        if (std::from_chars(digits.data(), digits.data() + digits.size(), index).ec != std::errc())
+        const auto kind = std::ranges::find_if(materialTextures, [&](const auto& entry) { return name.starts_with(entry.first); });
+        if (kind == materialTextures.end())
             return nullptr;
-        const auto slot = textureSlots.find({runtime::EMaterialTextureParameterType::Standard2D, index});
+        uint32_t index = 0;
+        const std::string_view digits = name.substr(kind->first.size());
+        const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), index);
+        if (parsed.ec != std::errc() || parsed.ptr != digits.data() + digits.size())
+            return nullptr;
+        const auto slot = textureSlots.find({kind->second, index});
         return slot != textureSlots.end() ? &slot->second : nullptr;
     }
 
@@ -879,8 +896,10 @@ MaterialEvaluator::MaterialEvaluator(const MaterialData& data, const AbsentValue
     : data(data), absentValues(absentValues), material(materialUniforms(graph, data, warnings)) {
     uint32_t programTexture = 0;
     for (const TextureSlot& slot : data.textures)
-        if (programSamples(slot.type))
-            textureSlots[{slot.type, static_cast<uint32_t>(slot.index)}] = {programTexture++, slot.size};
+        if (slot.uniform)
+            textureSlots[{slot.type, static_cast<uint32_t>(slot.index)}] = {0, slot.size, slot.uniform};
+        else if (programSamples(slot))
+            textureSlots[{slot.type, static_cast<uint32_t>(slot.index)}] = {programTexture++, slot.size, std::nullopt};
 }
 
 ShaderOutputs MaterialEvaluator::evaluate(const CompiledMaterialShader& shader, const EngineValues& engine, const EngineSymbols& symbols,
@@ -924,6 +943,9 @@ EngineValues viewDefaults() {
         {"View_PreExposure", {1.0f}},
         //! FViewInfo sets half the largest 10-bit float, 64512 * 0.5.
         {"View_MaterialMaxEmissiveValue", {32256.0f}},
+        //! Exposure, its target, the average scene luminance and the bias alone: no adaptation exposes by one, around middle grey.
+        {"TranslucentBasePass_EyeAdaptationBuffer", {1.0f, 1.0f, 0.18f, 1.0f}},
+        {"OpaqueBasePass_EyeAdaptationBuffer", {1.0f, 1.0f, 0.18f, 1.0f}},
         {"View_OneOverPreExposure", {1.0f}},
         {"View_OutOfBoundsMask", {0.0f}},
         {"View_NumSceneColorMSAASamples", {1.0f}},

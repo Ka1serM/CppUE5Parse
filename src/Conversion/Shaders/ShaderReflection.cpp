@@ -235,8 +235,12 @@ ConversionResult<void> ShaderReflection::read(const runtime::FD3D12ShaderData& c
         } else if (const auto engine = std::ranges::find(layouts->buffers, name, &EngineUniformBuffer::name); engine != layouts->buffers.end()) {
             for (const ShaderParameterLayoutMember& member : engine->layout.members)
                 buffer.members.push_back({prefixed(member.name), member.offset});
-            for (const std::string_view resource : engine->layout.resources)
+            for (const std::string_view resource : engine->layout.resources) {
+                for (const ShaderResourceGap& gap : getShaderResourceGaps(game))
+                    if (gap.buffer == name && gap.before == resource)
+                        resources[slot].insert(resources[slot].end(), gap.count, std::string());
                 resources[slot].push_back(prefixed(resource));
+            }
         } else {
             problems.push_back(describe("uniform buffer " + name + " in slot b" + std::to_string(slot) + " has no layout"));
         }
@@ -259,7 +263,7 @@ ConversionResult<void> ShaderReflection::read(const runtime::FD3D12ShaderData& c
             const std::uint32_t uniformBuffer = runtime::FRHIResourceTableEntry::GetUniformBufferIndex(entry);
             const std::uint32_t resource = runtime::FRHIResourceTableEntry::GetResourceIndex(entry);
             const std::uint32_t reg = runtime::FRHIResourceTableEntry::GetBindIndex(entry);
-            if (uniformBuffer < resources.size() && resource < resources[uniformBuffer].size())
+            if (uniformBuffer < resources.size() && resource < resources[uniformBuffer].size() && !resources[uniformBuffer][resource].empty())
                 textures.push_back({resources[uniformBuffer][resource], reg});
             else
                 problems.push_back(describe("resource " + std::to_string(resource) + " of uniform buffer slot b" + std::to_string(uniformBuffer) + " bound to t"

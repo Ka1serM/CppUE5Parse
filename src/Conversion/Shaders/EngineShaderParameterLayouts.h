@@ -32,4 +32,13 @@ struct EngineShaderParameterLayouts {
 
 const EngineShaderParameterLayouts* getEngineShaderParameterLayouts(EGame game);
 
+//! Resources a game added to an engine uniform buffer: `count` unnamed entries come before the resource named `before`.
+struct ShaderResourceGap {
+    std::string_view buffer;
+    std::string_view before;
+    std::uint32_t count = 0;
+};
+
+std::span<const ShaderResourceGap> getShaderResourceGaps(EGame game);
+
 }

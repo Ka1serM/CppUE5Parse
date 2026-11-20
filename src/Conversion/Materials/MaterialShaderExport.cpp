@@ -8,6 +8,8 @@
 
 #include "Conversion/Shaders/EngineShaderParameterLayouts.h"
 #include "CppUE5Parse/Provider/FileProvider.h"
+#include "Engine/Source/Runtime/Core/PixelFormat.h"
+#include "Engine/Source/Runtime/CoreUObject/UObject/UObjectGlobals.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/UnrealType.h"
 #include "Engine/Source/Runtime/Engine/Engine/Texture2D.h"
 #include "Engine/Source/Runtime/Engine/Materials/Material.h"
@@ -345,6 +347,21 @@ Result<MaterialNumericParameterValue> getNumericParameter(const UMaterialInterfa
     return parameter;
 }
 
+//! THE FINALS fills its SDF volume textures at run time; before that, every texel of the single channel holds InitialValue.
+std::optional<std::array<float, 4>> getUniformValue(const UTexture* texture) {
+    if (GetRuntimeProvider().getGame() != EGame::GAME_TheFinals || texture == nullptr || texture->GetClass()->GetName() != FString("EmbarkSDFVolumeTexture"))
+        return std::nullopt;
+    float value = 0.0f;
+    int64 format = 0;
+    if (!GetPropertyValue(texture, FName("InitialValue"), value) || !GetPropertyValue(texture, FName("PixelFormat"), format))
+        return std::nullopt;
+    using enum EPixelFormat;
+    const auto pixelFormat = static_cast<EPixelFormat>(format);
+    if (pixelFormat != PF_R8 && pixelFormat != PF_R16F && pixelFormat != PF_R32_FLOAT)
+        return std::nullopt;
+    return std::array{value, 0.0f, 0.0f, 1.0f};
+}
+
 std::vector<MaterialTextureSlot> getTextureSlots(const UMaterialInterface& material, const FUniformExpressionSet& expressions,
                                                  std::span<const UTexture* const> referenced) {
     std::vector<MaterialTextureSlot> slots;
@@ -359,7 +376,8 @@ std::vector<MaterialTextureSlot> getTextureSlots(const UMaterialInterface& mater
                 : info.TextureIndex >= 0 && static_cast<std::size_t>(info.TextureIndex) < referenced.size()                     ? referenced[info.TextureIndex]
                                                                                                                                 : nullptr;
             slots.push_back({std::move(name), texture, static_cast<EMaterialTextureParameterType>(type), index, getAddress(info.SamplerSource, texture, false),
-                             getAddress(info.SamplerSource, texture, true), isNearest(info.SamplerSource, texture), getTextureSize(texture)});
+                             getAddress(info.SamplerSource, texture, true), isNearest(info.SamplerSource, texture), getTextureSize(texture),
+                             getUniformValue(texture)});
         }
     }
     return slots;

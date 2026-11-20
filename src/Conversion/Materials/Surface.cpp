@@ -81,10 +81,13 @@ EngineValues translucentView(const bool lit) {
         values[std::string("TranslucentBasePass_TranslucencyLightingVolumeAmbient") + volume] = {ambient, ambient, ambient, 1.0f};
         values[std::string("TranslucentBasePass_TranslucencyLightingVolumeDirectional") + volume] = {0.0f, 0.0f, 0.0f, 0.0f};
     }
+    //! Volumetric fog stores in-scattered light and transmittance; no fog leaves the color as it is.
+    for (const char* fog : {"Fog", "FogISR"})
+        values[std::string("TranslucentBasePass_Shared_") + fog + "_IntegratedLightScattering"] = {0.0f, 0.0f, 0.0f, 1.0f};
     return values;
 }
 
-SurfaceAttributes translucentAttributes(MaterialEvaluator& evaluator, const CompiledMaterialShader& basePass) {
+SurfaceAttributes translucentAttributes(MaterialEvaluator& evaluator, const CompiledMaterialShader& basePass, const BlendMode blendMode) {
     ExpressionGraph& graph = evaluator.getGraph();
     const ShaderOutputs dark = evaluator.evaluate(basePass, translucentView(false));
     const ShaderOutputs lit = evaluator.evaluate(basePass, translucentView(true));
@@ -104,7 +107,9 @@ SurfaceAttributes translucentAttributes(MaterialEvaluator& evaluator, const Comp
     surface.metallic = graph.constant(0.0f);
     surface.specular = graph.constant(0.0f);
     surface.roughness = graph.constant(1.0f);
-    surface.opacity = graph.clamp(unlitColor[3], graph.constant(0.0f), graph.constant(1.0f));
+    //! Additive and modulate base passes fold the opacity into the color and write no coverage to alpha.
+    if (blendMode != BlendMode::Additive && blendMode != BlendMode::Modulate)
+        surface.opacity = graph.clamp(unlitColor[3], graph.constant(0.0f), graph.constant(1.0f));
     return surface;
 }
 
@@ -135,6 +140,27 @@ std::vector<std::string> dropUnresolvedDisplacement(MaterialEvaluator& evaluator
         list += (list.empty() ? "" : ", ") + name;
     evaluator.warn("The vertex shader moves the vertices (world position offset), but the offset depends on values the translation cannot express: " + list
                    + ".");
+    surface.displacement.reset();
+    return names;
+}
+
+SurfaceAttributes evaluateSurface(MaterialEvaluator& evaluator, const std::vector<CompiledMaterialShader>& shaders, BlendMode blendMode,
+                                  const SurfaceOverride& surfaceOverride);
+
+//! An absent value reads as zero, which turns an offset built from it into a constant that throws the vertices away.
+std::vector<std::string> dropAbsentDisplacement(MaterialEvaluator& evaluator, const std::vector<CompiledMaterialShader>& shaders, const BlendMode blendMode,
+                                                const SurfaceOverride& surfaceOverride, SurfaceAttributes& surface) {
+    MaterialEvaluator traced(evaluator.getMaterial(), AbsentValues::Traced);
+    const SurfaceAttributes tracedSurface = evaluateSurface(traced, shaders, blendMode, surfaceOverride);
+    if (traced.getGraph().isFailed() || !tracedSurface.displacement)
+        return {};
+    std::vector<std::string> names = unresolvedNames(traced.getGraph(), *tracedSurface.displacement);
+    if (names.empty())
+        return names;
+    std::string list;
+    for (const std::string& name : names)
+        list += (list.empty() ? "" : ", ") + name;
+    evaluator.warn("The vertex shader moves the vertices (world position offset), but the offset reads values the translation does not have: " + list + ".");
     surface.displacement.reset();
     return names;
 }
@@ -249,7 +275,7 @@ SurfaceAttributes shaderAttributes(MaterialEvaluator& evaluator, const std::vect
             return *surface;
     evaluator.evaluate(vertexShader, viewDefaults(), {}, VertexProjection::Camera);
     if (blendMode >= BlendMode::Translucent)
-        return translucentAttributes(evaluator, basePass);
+        return translucentAttributes(evaluator, basePass, blendMode);
     return gbufferAttributes(evaluator, basePass, blendMode);
 }
 
@@ -283,6 +309,8 @@ SurfaceReading readSurface(MaterialEvaluator& evaluator, const std::vector<Compi
         return reading;
     if (surface.displacement)
         reading.unresolvedDisplacement = dropUnresolvedDisplacement(evaluator, surface);
+    if (surface.displacement && evaluator.readsAbsentValue())
+        reading.unresolvedDisplacement = dropAbsentDisplacement(evaluator, shaders, blendMode, surfaceOverride, surface);
     if (surface.displacement)
         cullNanDisplacement(graph, surface);
     for (uint32_t c = 0; c < 3; ++c) {

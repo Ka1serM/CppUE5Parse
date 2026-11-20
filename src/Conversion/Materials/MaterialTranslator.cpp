@@ -39,7 +39,7 @@ ConversionResult<MaterialProgram> writeProgram(const ExpressionGraph& graph, con
     for (const NumericParameter& parameter : collectionParameters)
         program.parameters.push_back(programParameter(parameter));
     for (const TextureSlot& slot : data.textures)
-        if (programSamples(slot.type))
+        if (programSamples(slot))
             program.textures.push_back(
                 {std::string(slot.texture), std::string(slot.name), addressMode(slot.addressU), addressMode(slot.addressV), slot.nearest});
 

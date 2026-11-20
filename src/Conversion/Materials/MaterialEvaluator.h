@@ -2,6 +2,7 @@
 
 #include <array>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -22,6 +23,7 @@ using Interpolants = std::map<std::pair<std::string, uint32_t>, std::vector<Expr
 struct BoundTexture {
     uint32_t program = 0;
     std::array<int, 3> size{};
+    std::optional<std::array<float, 4>> uniform;
 };
 using TextureSlots = std::map<std::pair<runtime::EMaterialTextureParameterType, uint32_t>, BoundTexture>;
 

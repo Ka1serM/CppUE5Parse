@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -18,10 +19,6 @@ enum class BlendMode { Opaque, Masked, Translucent, Additive, Modulate, AlphaCom
 enum class ShaderStage { Pixel, Vertex };
 
 enum class VertexFactory : uint8_t { Mesh, ParticleSprite, ParticleMesh, ParticleBeam };
-
-constexpr bool programSamples(const runtime::EMaterialTextureParameterType type) {
-    return type != runtime::EMaterialTextureParameterType::Cube;
-}
 
 struct ShaderData {
     std::string_view type;
@@ -84,7 +81,13 @@ struct TextureSlot {
     int addressV = 0;
     bool nearest = false;
     std::array<int, 3> size{};
+    //! A texture without texels that samples as one value everywhere.
+    std::optional<std::array<float, 4>> uniform;
 };
+
+constexpr bool programSamples(const TextureSlot& slot) {
+    return slot.type != runtime::EMaterialTextureParameterType::Cube && !slot.uniform;
+}
 
 struct TextureExtent {
     std::string_view name;

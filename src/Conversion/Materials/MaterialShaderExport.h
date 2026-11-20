@@ -60,6 +60,7 @@ struct MaterialTextureSlot {
     runtime::TextureAddress addressY = runtime::TA_Wrap;
     bool nearest = false;
     std::array<int, 3> size{};
+    std::optional<std::array<float, 4>> uniform;
 };
 
 struct MaterialTextureExtent {
