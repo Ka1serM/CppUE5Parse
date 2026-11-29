@@ -1,0 +1,4 @@
+add_library(ue5parse_refgen_natives STATIC RefGenNatives.cpp)
+target_include_directories(ue5parse_refgen_natives PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(ue5parse_refgen_natives PUBLIC CppUE5Parse::Core PRIVATE CppUE5Parse::Engine CppUE5Parse::GameplayAbilities)
+ue5parse_set_library_options(ue5parse_refgen_natives)

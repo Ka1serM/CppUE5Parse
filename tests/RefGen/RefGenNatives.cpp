@@ -1,7 +1,10 @@
+#include "RefGenNatives.h"
+
 #include <cstddef>
+#include <span>
 #include <vector>
 
-#include "AssetSuite.h"
+#include "CppUE5Parse/Provider/FileProvider.h"
 #include "Engine/Plugins/Runtime/GameplayAbilities/Source/GameplayAbilities/AbilitySystemComponent.h"
 #include "Engine/Plugins/Runtime/GameplayAbilities/Source/GameplayAbilities/AttributeSet.h"
 #include "Engine/Source/Runtime/Core/Containers/Map.h"
@@ -15,6 +18,7 @@
 #include "Engine/Source/Runtime/CoreUObject/Templates/SubclassOf.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/ObjectPtr.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/SoftObjectPtr.h"
+#include "Engine/Source/Runtime/CoreUObject/UObject/UObjectGlobals.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/WeakObjectPtrTemplates.h"
 #include "Engine/Source/Runtime/Engine/Components/SceneComponent.h"
 #include "Engine/Source/Runtime/Engine/Curves/CurveFloat.h"
@@ -23,15 +27,16 @@
 #include "Engine/Source/Runtime/Engine/GameFramework/Actor.h"
 #include "Engine/Source/Runtime/GameplayTags/GameplayTagContainer.h"
 
-namespace test::assets {
+namespace test::refgen {
 
 namespace {
 
-using ue5parse::EGame;
+namespace rt = ue5parse::runtime;
 using rt::FNativeClassInfo;
 using rt::FNativeMember;
-using rt::InternalConstructor;
 using rt::int32;
+using rt::InternalConstructor;
+using ue5parse::EGame;
 
 enum class ERefNativeEnum : rt::uint8 { First, Second, Third };
 
@@ -156,11 +161,17 @@ struct FRefMember {
 constexpr rt::uint64 instancedFlags = rt::CPF_PersistentInstance | rt::CPF_ExportObject | rt::CPF_InstancedReference;
 constexpr rt::uint64 componentFlags = rt::CPF_InstancedReference | rt::CPF_ExportObject;
 
-#define REF_MEMBER(Owner, Member, Name, Type, ...)                                                                                                                  \
-    FRefMember { FNativeMember{Name, Type, static_cast<int32>(offsetof(Owner, Member)), static_cast<int32>(sizeof(Owner::Member))}, __VA_ARGS__ }
+#define REF_MEMBER(Owner, Member, Name, Type, ...)                                                                                                             \
+    FRefMember {                                                                                                                                               \
+        FNativeMember{Name, Type, static_cast<int32>(offsetof(Owner, Member)), static_cast<int32>(sizeof(Owner::Member))}, __VA_ARGS__                         \
+    }
 
-#define REF_MEMBER_FLAGS(Owner, Member, Name, Type, Flags)                                                                                                          \
-    FRefMember { FNativeMember{Name, Type, static_cast<int32>(offsetof(Owner, Member)), static_cast<int32>(sizeof(Owner::Member)), Flags} }
+#define REF_MEMBER_FLAGS(Owner, Member, Name, Type, Flags)                                                                                                     \
+    FRefMember {                                                                                                                                               \
+        FNativeMember {                                                                                                                                        \
+            Name, Type, static_cast<int32>(offsetof(Owner, Member)), static_cast<int32>(sizeof(Owner::Member)), Flags                                          \
+        }                                                                                                                                                      \
+    }
 
 const FRefMember innerStructMembers[] = {
     REF_MEMBER(FRefInnerStruct, count, "Count", "int32"),
@@ -276,7 +287,7 @@ public:
         const char* dataAssetSuper = game >= EGame::GAME_UE4_16 ? "PrimaryDataAsset" : "DataAsset";
         classes.push_back(NATIVE_CLASS_INFO(URefDataAsset, "/Script/RefGen", "RefDataAsset", dataAssetSuper, 0, 0, dataAsset));
         classes.push_back(NATIVE_CLASS_INFO(URefInstancedObject, "/Script/RefGen", "RefInstancedObject", "Object",
-                                                rt::CLASS_EditInlineNew | rt::CLASS_DefaultToInstanced, 0, instancedObject));
+                                            rt::CLASS_EditInlineNew | rt::CLASS_DefaultToInstanced, 0, instancedObject));
         classes.push_back(NATIVE_CLASS_INFO(ARefNativeActor, "/Script/RefGen", "RefNativeActor", "Actor", 0, rt::CASTCLASS_AActor, nativeActor));
         //! UE 4.7 and older have no GameplayAbilities, so RefGen drops the attribute set.
         if (game >= EGame::GAME_UE4_13)
@@ -313,7 +324,7 @@ private:
 
 }
 
-void registerRefGenNatives(EGame game) {
+void registerNatives(const EGame game) {
     static const RefGenNatives natives(game);
 }
 

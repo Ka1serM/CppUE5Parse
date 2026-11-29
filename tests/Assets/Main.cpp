@@ -4,6 +4,7 @@
 #include <set>
 
 #include "AssetSuite.h"
+#include "RefGenNatives.h"
 
 using namespace test::assets;
 using test::Json;
@@ -47,7 +48,7 @@ void runCheck(std::string_view version, std::string_view name, std::vector<std::
     std::optional<Cook> cook = openCook(version, std::move(archives));
     if (!cook)
         return;
-    registerRefGenNatives(cook->game);
+    test::refgen::registerNatives(cook->game);
     Checks checks = collectChecks();
     if (name.starts_with(loadPrefix))
         checkLoadClass(*cook, name.substr(loadPrefix.size()));
@@ -59,7 +60,9 @@ void runCheck(std::string_view version, std::string_view name, std::vector<std::
         fail(name, "the asset suite has no check of this name");
 }
 
-std::string quote(std::string_view text) { return "[==[" + std::string(text) + "]==]"; }
+std::string quote(std::string_view text) {
+    return "[==[" + std::string(text) + "]==]";
+}
 
 struct Writer {
     std::ofstream out;
@@ -76,8 +79,8 @@ struct Writer {
     }
 };
 
-void listCook(Writer& writer, const std::string& prefix, const std::string& version, std::string_view cookKind, const std::vector<std::filesystem::path>& archives,
-              const std::vector<std::string>& checks) {
+void listCook(Writer& writer, const std::string& prefix, const std::string& version, std::string_view cookKind,
+              const std::vector<std::filesystem::path>& archives, const std::vector<std::string>& checks) {
     std::string base = prefix + version + "/" + std::string(cookKind) + "/";
     for (const std::string& check : checks) {
         std::string group = check.starts_with(loadPrefix) ? "load;" + check.substr(loadPrefix.size()) : check.substr(0, check.find('.'));
@@ -94,7 +97,8 @@ void listFolder(Writer& writer, const std::filesystem::path& folder, const std::
     for (const std::filesystem::path& pak : paks) {
         std::string name = pak.stem().string();
         std::string version = name.ends_with("-inline") ? name.substr(0, name.size() - 7) : name;
-        std::vector<std::string> checks = {"mount", "files", "packages", "objects", "shaders", "animbp", "json", "material.collection", "material.layers", "texture.pixels"};
+        std::vector<std::string> checks = {"mount",           "files",         "packages", "objects", "shaders", "animbp", "json", "material.collection",
+                                           "material.layers", "texture.pixels"};
         test::getFailures() = 0;
         if (std::optional<Cook> cook = openCook(version, {pak})) {
             if (const Json* values = cook->expected.find("values"))
@@ -117,7 +121,8 @@ void listFolder(Writer& writer, const std::filesystem::path& folder, const std::
         std::filesystem::path utoc = pak.parent_path() / (name + ".utoc");
         if (std::filesystem::exists(utoc)) {
             std::filesystem::path global = pak.parent_path() / (name + "-global");
-            listCook(writer, prefix, version, "iostore", {utoc, pak.parent_path() / (name + ".ucas"), global.string() + ".utoc", global.string() + ".ucas"}, checks);
+            listCook(writer, prefix, version, "iostore", {utoc, pak.parent_path() / (name + ".ucas"), global.string() + ".utoc", global.string() + ".ucas"},
+                     checks);
         }
         checks.push_back("registry");
         listCook(writer, prefix, version, name == version ? "pak" : "inline", {pak}, checks);
