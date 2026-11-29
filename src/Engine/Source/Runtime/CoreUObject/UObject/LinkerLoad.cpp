@@ -260,6 +260,13 @@ UObject* FLinkerLoad::CreateSubobjectExport(int32 OuterIndex, FName Name) {
     return nullptr;
 }
 
+void FLinkerLoad::CreateSubobjectExports(const int32 OuterIndex) {
+    if (OuterIndex < 0 || OuterIndex >= SubobjectExports.Num())
+        return;
+    for (const int32 Subobject : SubobjectExports[OuterIndex])
+        CreateExport(Subobject);
+}
+
 FName FLinkerLoad::GetName(uint32 NameIndex, uint32 Number) const {
     std::span<const FName> Names = Package->getNameMap();
     if (NameIndex >= Names.size())

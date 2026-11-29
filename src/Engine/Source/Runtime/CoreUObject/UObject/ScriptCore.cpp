@@ -1,4 +1,5 @@
 #include <cstring>
+#include <format>
 #include <memory>
 #include <string>
 #include <vector>
@@ -312,12 +313,21 @@ void ProcessScriptFunction(UObject* Context, UFunction* Function, FFrame& Stack,
     Stack.bAbortingExecution |= NewStack.bAbortingExecution;
 }
 
+//! A native function without an implementation skips its parameters, as the bytecode after the call would otherwise run them as statements.
+void SkipMissingNative(UObject* Context, UFunction* Function, FFrame& Stack, RESULT_DECL) {
+    Context->SkipFunction(Stack, RESULT_PARAM, Function);
+    const std::string Message = std::format("{} has no native implementation", Function->GetPathName().ToUtf8());
+    Stack.KismetExecutionMessage("MissingNative", Message, EBlueprintExceptionType::NonFatalError);
+}
+
 void ProcessLocalFunction(UObject* Context, UFunction* Fn, FFrame& Stack, RESULT_DECL) {
     if (Fn == nullptr) {
         UObject::execUndefined(Context, Stack, RESULT_PARAM);
         return;
     }
-    if (Fn->HasAnyFunctionFlags(FUNC_Native)) {
+    if (Fn->HasAnyFunctionFlags(FUNC_Native) && Fn->GetNativeFunc() == nullptr) {
+        SkipMissingNative(Context, Fn, Stack, RESULT_PARAM);
+    } else if (Fn->HasAnyFunctionFlags(FUNC_Native)) {
         Stack.CurrentNativeFunction = Fn;
         Fn->Invoke(Context, Stack, RESULT_PARAM);
     } else {
@@ -403,7 +413,11 @@ void UObject::CallFunction(FFrame& Stack, RESULT_DECL, UFunction* Function) {
             }
             CallRemoteFunction(Function, Buffer, Stack.OutParms, &Stack);
         }
-        if (FunctionCallspace & FunctionCallspace::Local) {
+        if ((FunctionCallspace & FunctionCallspace::Local) && Function->GetNativeFunc() == nullptr) {
+            if (SavedCode)
+                Stack.Code = SavedCode;
+            SkipMissingNative(this, Function, Stack, RESULT_PARAM);
+        } else if (FunctionCallspace & FunctionCallspace::Local) {
             if (SavedCode)
                 Stack.Code = SavedCode;
             Stack.CurrentNativeFunction = Function;
@@ -473,7 +487,11 @@ void UObject::ProcessEvent(UFunction* Function, void* Parms) {
         bool bHasReturnParam = Function->ReturnValueOffset != 0xffff;
         uint8* ReturnValueAddress = bHasReturnParam ? static_cast<uint8*>(Parms) + Function->ReturnValueOffset : nullptr;
         NewStack.CurrentNativeFunction = Function;
-        Function->Invoke(this, NewStack, ReturnValueAddress);
+        if (Function->HasAnyFunctionFlags(FUNC_Native) && Function->GetNativeFunc() == nullptr)
+            NewStack.KismetExecutionMessage("MissingNative", std::format("{} has no native implementation", Function->GetPathName().ToUtf8()),
+                                            EBlueprintExceptionType::NonFatalError);
+        else
+            Function->Invoke(this, NewStack, ReturnValueAddress);
         if (!bUsePersistentFrame) {
             for (FProperty* P = Function->DestructorLink; P != nullptr; P = P->DestructorLinkNext) {
                 if (!P->IsInContainer(Function->ParmsSize)) {

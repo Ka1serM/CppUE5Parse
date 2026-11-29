@@ -132,23 +132,27 @@ UObjectBase::UObjectBase()
 
 UObjectBase::~UObjectBase() = default;
 
-void GetObjectsWithOuter(const UObject* Outer, TArray<UObject*>& Results, bool bIncludeNestedObjects) {
+namespace {
+
+//! UE loads every export of a package, so the subobjects of a loaded object exist before anything looks for them.
+TArray<UObject*> FindObjectsWithOuter(const UObject* Outer) {
+    if (FLinkerLoad* Linker = Outer->GetLinker())
+        Linker->CreateSubobjectExports(Outer->GetLinkerIndex());
     FObjectHashTables& Tables = GetObjectHashTables();
     std::lock_guard Lock(Tables.Mutex);
-    Results.Reset();
     auto Found = Tables.ByOuter.find(Outer);
-    if (Found == Tables.ByOuter.end())
-        return;
-    Results = Found->second;
+    return Found == Tables.ByOuter.end() ? TArray<UObject*>() : Found->second;
+}
+
+}
+
+void GetObjectsWithOuter(const UObject* Outer, TArray<UObject*>& Results, bool bIncludeNestedObjects) {
+    Results = FindObjectsWithOuter(Outer);
     if (!bIncludeNestedObjects)
         return;
-    for (int32 Index = 0; Index < Results.Num(); Index++) {
-        auto Nested = Tables.ByOuter.find(Results[Index]);
-        if (Nested == Tables.ByOuter.end())
-            continue;
-        for (UObject* Object : Nested->second)
+    for (int32 Index = 0; Index < Results.Num(); Index++)
+        for (UObject* Object : FindObjectsWithOuter(Results[Index]))
             Results.Add(Object);
-    }
 }
 
 void SetPendingIdentity(UObjectBase* Object, UClass* Class, UObject* Outer, FName Name, EObjectFlags Flags) {

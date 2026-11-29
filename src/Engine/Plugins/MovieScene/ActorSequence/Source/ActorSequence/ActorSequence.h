@@ -13,7 +13,7 @@ UCLASS(DefaultToInstanced)
 class UActorSequence : public UMovieSceneSequence {
     GENERATED_BODY()
 public:
-    explicit UActorSequence(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer) {}
+    explicit UActorSequence(const FObjectInitializer& ObjectInitializer);
 
     UPROPERTY()
     TObjectPtr<UMovieScene> MovieScene = nullptr;

@@ -52,6 +52,7 @@ public:
     UPackage* GetLinkerRoot() const { return LinkerRoot; }
     UObject* CreateExport(int32 Index);
     UObject* CreateSubobjectExport(int32 OuterIndex, FName Name);
+    void CreateSubobjectExports(int32 OuterIndex);
     UObject* ResolveObject(const ue5parse::ResolvedObject& Object);
     UObject* IndexToObject(FPackageIndex Index);
     FFieldPath LegacyPropertyToFieldPath(FPackageIndex Index);
