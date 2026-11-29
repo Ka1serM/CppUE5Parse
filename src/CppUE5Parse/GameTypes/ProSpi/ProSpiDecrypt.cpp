@@ -162,13 +162,13 @@ struct MersenneTwister64 {
 
 const CipherSpec* findSpec(std::span<const std::byte> trailer) {
     const std::uint64_t lookupKey = getProSpiDescriptorLookupKey(trailer);
-    const auto* entry = std::ranges::lower_bound(proSpiDescriptorTable, lookupKey, {}, &ProSpiDescriptorEntry::lookupKey);
+    const auto entry = std::ranges::lower_bound(proSpiDescriptorTable, lookupKey, {}, &ProSpiDescriptorEntry::lookupKey);
     if (entry == proSpiDescriptorTable.end() || entry->lookupKey != lookupKey)
         return nullptr;
-    const auto* spec = std::ranges::find(cipherSpecs, entry->descriptor, &CipherSpec::descriptor);
+    const auto spec = std::ranges::find(cipherSpecs, entry->descriptor, &CipherSpec::descriptor);
     if (spec == cipherSpecs.end())
         return nullptr;
-    return spec;
+    return &*spec;
 }
 
 std::array<std::uint32_t, 8> readKey(const AesKey& key) {
