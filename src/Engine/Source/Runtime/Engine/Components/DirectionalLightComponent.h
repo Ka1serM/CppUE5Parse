@@ -12,6 +12,8 @@ class UDirectionalLightComponent : public ULightComponent {
 public:
     explicit UDirectionalLightComponent(const FObjectInitializer& ObjectInitializer);
 
+    void Serialize(FArchive& Ar) override;
+
     UPROPERTY()
     float ShadowCascadeBiasDistribution = 1;
     UPROPERTY()

@@ -31,6 +31,7 @@ public:
     UPROPERTY()
     bool bLightRequiresBrokenEVMath = false;
 
+    void Serialize(FArchive& Ar) override;
     float ComputeLightBrightness() const override;
 };
 

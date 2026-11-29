@@ -52,13 +52,16 @@ struct FReleaseObjectVersion {
 struct FEditorObjectVersion {
     static constexpr FGuid GUID{0xE4B068ED, 0xF49442E9, 0xA231DA0B, 0x2E46BB41};
     enum Type : int32 {
+        TextFormatArgumentDataIsVariant = 5,
         ComboBoxControllerSupportUpdate = 7,
         RefactorMeshEditorMaterials = 8,
         AddedFontFaceAssets = 9,
         AddedInlineFontFaceAssets = 14,
+        AddedAlwaysSignNumberFormattingOption = 21,
         AddedMaterialSharedInputs = 22,
         AddedMorphTargetSectionIndices = 23,
         SerializeInstancedStaticMeshRenderData = 24,
+        CultureInvariantTextSerializationKeyStability = 32,
     };
 };
 
@@ -175,6 +178,7 @@ struct FUE5ReleaseStreamObjectVersion {
     static constexpr FGuid GUID{0xD89B5E42, 0x24BD4D46, 0x8412ACA8, 0xDF641779};
     enum Type : int32 {
         RemovingTessellation = 3,
+        TextFormatArgumentData64bitSupport = 12,
         MaterialInterfaceSavedCachedData = 14,
         AddClothMappingLODBias = 15,
         ExcludeBrightnessFromEncodedHDRCubemap = 23,
@@ -214,6 +218,7 @@ struct FUE5MainStreamObjectVersion {
     enum Type : int32 {
         AddedCookedBoolFontFaceAssets = 12,
         MaterialSavedCachedData = 36,
+        DirLightsAreAtmosphereLightsByDefault = 38,
         RigVMCopyOpStoreNumBytes = 43,
         RigVMMemoryStorageObject = 52,
         UseTriangleMeshBVH = 61,
@@ -296,11 +301,13 @@ struct FFortniteMainBranchObjectVersion {
         AnimSequenceRawDataOnlyFlagRemoval = 183,
         SoftObjectPathUtf8SubPaths = 192,
         MeshMaterialSlotOverlayMaterialAdded = 196,
+        RectLightFixedEVUnitConversion = 203,
         MorphTargetCookedCPUDataCompressed = 211,
         DynamicMeshAttributesMorphTargets = 224,
         OverridableLandscapeGrassTypes = 253,
         EnumUnderlyingType = 255,
         DynamicMeshAttributesTriangleLabels = 257,
+        AddDevNotesToFText = 260,
         InstancedSkinnedMeshBoneAttachments = 264,
         ChaosConvexVariableStructureDataAndVerticesArray = 46,
         ChaosImplicitObjectUnionBVHRefactor = 91,

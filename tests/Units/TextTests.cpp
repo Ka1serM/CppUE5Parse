@@ -106,6 +106,58 @@ TEST(embersOfTheUncrownedTextDecryptsSource) {
     CHECK(text.ToString().ToUtf8() == "Hi");
 }
 
+namespace {
+
+constexpr std::uint32_t endMarker = 0x12345678;
+
+bool readsToMarker(Writer& out, EGame game, std::string_view expected) {
+    out.put(endMarker);
+    FMemoryReaderView reader(out.bytes);
+    reader.SetGame(game);
+    FText text;
+    std::uint32_t next = 0;
+    reader << text << next;
+    return !reader.IsError() && next == endMarker && text.ToString().ToUtf8() == expected;
+}
+
+void writeEmptyText(Writer& out, EGame game) {
+    out.put<std::uint32_t>(0);
+    out.put<std::int8_t>(-1);
+    if (game >= EGame::GAME_UE4_23)
+        out.put<std::uint32_t>(0);
+}
+
+void writeIntArgumentText(Writer& out, EGame game) {
+    out.put<std::uint32_t>(0);
+    out.put<std::int8_t>(3);
+    writeBaseText(out, "{A}");
+    out.put<std::int32_t>(1);
+    out.string("A");
+    out.put<std::uint8_t>(0);
+    if (game >= EGame::GAME_UE5_0)
+        out.put<std::int64_t>(7);
+    else
+        out.put<std::int32_t>(7);
+}
+
+}
+
+TEST(emptyTextHasCultureInvariantFlagSinceUE4_23) {
+    for (EGame game : {EGame::GAME_UE4_22, EGame::GAME_UE4_23, EGame::GAME_UE5_8}) {
+        Writer out;
+        writeEmptyText(out, game);
+        CHECK(readsToMarker(out, game, ""));
+    }
+}
+
+TEST(argumentDataIntIs64BitSinceUE5) {
+    for (EGame game : {EGame::GAME_UE4_27, EGame::GAME_UE5_0}) {
+        Writer out;
+        writeIntArgumentText(out, game);
+        CHECK(readsToMarker(out, game, "{A}"));
+    }
+}
+
 TEST(embersOfTheUncrownedTextRejectsBadBase64) {
     Writer out;
     writeBaseText(out, "!!!!ENCRYPTED");

@@ -107,6 +107,15 @@ bool HasCombinedSoftAndRigidVerts(const FArchive& Ar) {
     return Ar.CustomVerAtLeast(FSkeletalMeshCustomVersion::GUID, FSkeletalMeshCustomVersion::CombineSoftAndRigidVerts, EGame::GAME_UE4_13);
 }
 
+//! Before the counts are combined, the section has rigid vertices followed by soft vertices.
+void SerializeRigidAndSoftVertexCounts(FArchive& Ar, FSkelMeshRenderSection& Section) {
+    int32 NumRigidVertices = 0;
+    int32 NumSoftVertices = 0;
+    Ar << NumRigidVertices << NumSoftVertices;
+    if (Section.NumVertices == 0)
+        Section.NumVertices = static_cast<uint32>(NumRigidVertices + NumSoftVertices);
+}
+
 bool HasSeparateSkinWeightBuffer(const FArchive& Ar) {
     return Ar.CustomVerAtLeast(FSkeletalMeshCustomVersion::GUID, FSkeletalMeshCustomVersion::UseSeparateSkinWeightBuffer, EGame::GAME_UE4_15);
 }
@@ -216,7 +225,7 @@ void SerializeStaticLODSection(FArchive& Ar, FSkelMeshRenderSection& Section) {
     if (Ar.CustomVerAtLeast(FSkeletalMeshCustomVersion::GUID, FSkeletalMeshCustomVersion::SaveNumVertices, EGame::GAME_UE4_13))
         Ar << Section.NumVertices;
     if (!HasCombinedSoftAndRigidVerts(Ar))
-        Ar.SkipBytes(4 + 4);
+        SerializeRigidAndSoftVertexCounts(Ar, Section);
     Ar << Section.MaxBoneInfluences;
     Section.bHasClothingData = SerializeLegacyClothMapping(Ar);
     Ar << Section.CorrespondClothAssetIndex;
@@ -244,7 +253,7 @@ void SerializeLegacyChunk(FArchive& Ar, FSkelMeshRenderSection& Section) {
         return;
     Ar << Section.BoneMap;
     if (!HasCombinedSoftAndRigidVerts(Ar))
-        Ar.SkipBytes(4 + 4);
+        SerializeRigidAndSoftVertexCounts(Ar, Section);
     Ar << Section.MaxBoneInfluences;
     if (Ar.UEVer() < EUnrealEngineObjectUE4Version::APEX_CLOTH)
         return;
@@ -751,11 +760,10 @@ void FSkeletalMeshLODRenderData::SerializeStaticLODModel(FArchive& Ar, bool bHas
         SkinWeightVertexBuffer.Serialize(Ar);
     if (bHasVertexColors) {
         //! Before UE 4.15 skeletal meshes store their colors in a plain FColor array.
-        if (Ar.CustomVerAtLeast(FSkeletalMeshCustomVersion::GUID, FSkeletalMeshCustomVersion::UseSharedColorBufferFormat, EGame::GAME_UE4_15)) {
+        if (Ar.CustomVerAtLeast(FSkeletalMeshCustomVersion::GUID, FSkeletalMeshCustomVersion::UseSharedColorBufferFormat, EGame::GAME_UE4_15))
             StaticVertexBuffers.ColorVertexBuffer.Serialize(Ar);
-        } else {
+        else
             SerializeLegacyColorBuffer(Ar, StaticVertexBuffers.ColorVertexBuffer);
-        }
     }
     if (Ar.GetGame() == EGame::GAME_SeaOfThieves) {
         const int32 Count = Ar.ReadCount(44);
@@ -808,12 +816,11 @@ void FSkeletalMeshLODRenderData::SerializeLegacy(FArchive& Ar, bool bHasVertexCo
     StaticVertexBuffers.StaticMeshVertexBuffer.Serialize(Ar);
     SkinWeightVertexBuffer.Serialize(Ar);
     //! Borderlands 3 stores one color buffer per vertex color channel when the mesh has no vertex colors.
-    if (!bHasVertexColors && Ar.GetGame() == EGame::GAME_Borderlands3) {
+    if (!bHasVertexColors && Ar.GetGame() == EGame::GAME_Borderlands3)
         for (uint8 i = 0; i < NumVertexColorChannels && !Ar.IsError(); i++)
             StaticVertexBuffers.ColorVertexBuffer.Serialize(Ar);
-    } else if (bHasVertexColors) {
+    else if (bHasVertexColors)
         StaticVertexBuffers.ColorVertexBuffer.Serialize(Ar);
-    }
     if (!StripFlags.IsClassDataStripped(CDSF_AdjacencyData)) {
         FMultiSizeIndexContainer AdjacencyMultiSizeIndexContainer;
         AdjacencyMultiSizeIndexContainer.Serialize(Ar);
@@ -964,7 +971,8 @@ void FSkeletalMeshLODRenderData::SerializeFinalFantasy7Rebirth(FArchive& Ar, std
     TArray<uint32> Indices = ReadAt<uint32>(BufferAr, IndexOffset, NumIndices,
                                             [&] { return IndexSize == 4 ? BufferAr.Read<uint32>() : static_cast<uint32>(BufferAr.Read<uint16>()); });
     TArray<FVector3f> Positions = ReadAt<FVector3f>(BufferAr, PositionOffset, NumVertices, [&] { return BufferAr.Read<FVector3f>(); });
-    TArray<FMeshTangents> Tangents = ReadAt<FMeshTangents>(BufferAr, TangentOffset, NumVertices, [&] { return ReadTangents(BufferAr, bHighPrecisionTangents); });
+    TArray<FMeshTangents> Tangents =
+        ReadAt<FMeshTangents>(BufferAr, TangentOffset, NumVertices, [&] { return ReadTangents(BufferAr, bHighPrecisionTangents); });
     TArray<FVector2f> TexCoords = ReadAt<FVector2f>(BufferAr, UVOffset, NumVertices * NumTexCoords, [&] { return ReadUV(BufferAr, bFullPrecisionUVs); });
     const int32 Influences = MaxBoneInfluences > 4 ? 8 : 4;
     TArray<uint16> BoneIndices;
