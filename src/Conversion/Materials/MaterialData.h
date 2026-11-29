@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Conversion/Shaders/ShaderReflection.h"
 #include "CppUE5Parse/Core/Versions.h"
 #include "Engine/Source/Runtime/Engine/MaterialShared.h"
 
@@ -28,6 +29,7 @@ struct ShaderData {
     std::span<const uint8_t> code;
     runtime::FShaderCodeHash hash;
     std::span<const std::string> uniformBufferNames;
+    const ShaderReflection::LooseBindings* loose = nullptr;
 };
 
 struct NumericParameter {

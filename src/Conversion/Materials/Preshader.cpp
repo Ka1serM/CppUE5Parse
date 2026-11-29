@@ -1,6 +1,9 @@
 #include "Conversion/Materials/Preshader.h"
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -22,6 +25,24 @@ public:
 
     std::vector<ExprId> buffer() {
         std::vector<ExprId> words;
+        BoolWords boolWords;
+        const runtime::FUniformExpressionSet* expressions = data.uniformExpressions;
+        //! UE 5.6 and later copy a numeric parameter that the new material translator reads unchanged into the buffer before the preshaders run.
+        if (expressions != nullptr)
+            for (const runtime::FMaterialUniformParameterEvaluation& evaluation : expressions->UniformParameterEvaluations) {
+                if (evaluation.ParameterIndex >= data.parameters.size()) {
+                    warnings.add("a parameter evaluation reads a numeric parameter that the material does not have");
+                    continue;
+                }
+                const Vector value = numericParameter(evaluation.ParameterIndex);
+                const uint32_t components = evaluation.ComponentCount != 0 ? evaluation.ComponentCount : static_cast<uint32_t>(value.size());
+                write(words, boolWords, floatType + components - 1u, evaluation.BufferOffset, value, 0);
+            }
+        if (expressions != nullptr && expressions->UniformPreshaderData.bPreshader2) {
+            warnings.add(
+                "the material runs Preshader2 bytecode of the new material translator, which the translation does not read; its preshader words read as zero");
+            return packBools(words, boolWords);
+        }
         for (const PreshaderProgram& preshader : data.preshaders) {
             Vector value = runProgram(preshader);
             if (failure) {
@@ -35,21 +56,105 @@ public:
             }
             for (unsigned f = preshader.fieldIndex; f < preshader.fieldIndex + preshader.fieldCount; ++f) {
                 const PreshaderField& field = data.fields[f];
-                const uint32_t components = runtime::GetPreshaderValueComponents(static_cast<uint8_t>(field.type));
-                if (components == 0) {
-                    warnings.add("unsupported preshader field type " + std::to_string(field.type) + "; its words read as zero");
-                    continue;
-                }
-                if (words.size() < field.bufferOffset + components)
-                    words.resize(field.bufferOffset + components, graph.constant(0.0f));
-                for (uint32_t k = 0; k < components; ++k)
-                    words[field.bufferOffset + k] = value.empty() ? graph.constant(0.0f) : component(value, field.componentIndex + k);
+                write(words, boolWords, static_cast<uint32_t>(field.type), field.bufferOffset, value, field.componentIndex);
             }
         }
-        return words;
+        return packBools(words, boolWords);
     }
 
 private:
+    static constexpr uint32_t floatType = 1u;
+    static constexpr uint32_t doubleType = 5u;
+    static constexpr uint32_t intType = 9u;
+    static constexpr uint32_t boolType = 13u;
+    static constexpr uint32_t lastScalarType = 16u;
+    static constexpr uint32_t wordBits = 32u;
+    //! UE_LWC_RENDER_TILE_SIZE.
+    static constexpr float lwcTileSize = 2097152.0f;
+
+    using BoolWords = std::map<uint32_t, std::vector<std::pair<uint32_t, ExprId>>>;
+
+    ExprId word(std::vector<ExprId>& words, const uint32_t index) {
+        if (words.size() <= index)
+            words.resize(index + 1u, graph.constant(0.0f));
+        return words[index];
+    }
+
+    //! A constant integer word holds its bits, which the shader reads back with asint or asuint.
+    ExprId integerWord(const int64_t bits) {
+        const auto pattern = static_cast<uint32_t>(bits);
+        const float value = std::bit_cast<float>(pattern);
+        if (pattern != 0u && (std::isnan(value) || value == 0.0f))
+            warnings.add("a preshader integer word has bits " + std::to_string(pattern) + " that a constant cannot hold; it reads as zero");
+        return graph.constant(value);
+    }
+
+    //! The value types after Void are Float1-4, Double1-4, Int1-4 and Bool1-4 in every UE 5 release; UE 5.0 writes only floats and doubles.
+    void write(std::vector<ExprId>& words, BoolWords& boolWords, const uint32_t type, const uint32_t offset, const Vector& value, const uint32_t first) {
+        if (type < floatType || type > lastScalarType) {
+            warnings.add("unsupported preshader field type " + std::to_string(type) + "; its words read as zero");
+            return;
+        }
+        const uint32_t components = runtime::GetPreshaderValueComponents(static_cast<uint8_t>(type));
+        const auto at = [&](const uint32_t k) { return value.empty() ? graph.constant(0.0f) : component(value, first + k); };
+        if (type >= boolType) {
+            //! UE packs bool fields as bits: the field offset counts bits, and the shader reads the word as an integer mask.
+            const uint32_t index = offset / wordBits, bit = offset % wordBits;
+            if (bit + components > wordBits) {
+                warnings.add("a bool preshader field crosses a word; its bits read as zero");
+                return;
+            }
+            for (uint32_t k = 0; k < components; ++k)
+                boolWords[index].emplace_back(bit + k, graph.binary(ExprOp::NotEqual, at(k), graph.constant(0.0f)));
+            return;
+        }
+        if (type >= intType) {
+            for (uint32_t k = 0; k < components; ++k) {
+                const ExprId truncated = graph.unary(ExprOp::Trunc, at(k));
+                word(words, offset + k);
+                words[offset + k] = graph.isConstant(truncated) ? integerWord(static_cast<int64_t>(graph.node(truncated).value)) : truncated;
+            }
+            return;
+        }
+        if (type >= doubleType) {
+            //! A double field takes two words per component: UE 5.0 to 5.3 write the LWC tile and offset, UE 5.4 and later the high and low floats.
+            for (uint32_t k = 0; k < components; ++k) {
+                ExprId high = at(k), low = graph.constant(0.0f);
+                if (data.game < EGame::GAME_UE5_4) {
+                    high = graph.unary(ExprOp::Floor, graph.add(graph.div(at(k), graph.constant(lwcTileSize)), graph.constant(0.5f)));
+                    low = graph.sub(at(k), graph.mul(high, graph.constant(lwcTileSize)));
+                }
+                word(words, offset + components + k);
+                words[offset + k] = high;
+                words[offset + components + k] = low;
+            }
+            return;
+        }
+        for (uint32_t k = 0; k < components; ++k) {
+            word(words, offset + k);
+            words[offset + k] = at(k);
+        }
+    }
+
+    std::vector<ExprId> packBools(std::vector<ExprId>& words, const BoolWords& boolWords) {
+        for (const auto& [index, bits] : boolWords) {
+            word(words, index);
+            const bool constant = std::ranges::all_of(bits, [&](const auto& entry) { return graph.isConstant(entry.second); });
+            if (constant) {
+                int64_t mask = 0;
+                for (const auto& [bit, set] : bits)
+                    mask |= graph.node(set).value != 0.0f ? int64_t{1} << bit : 0;
+                words[index] = integerWord(mask);
+                continue;
+            }
+            ExprId sum = graph.constant(0.0f);
+            for (const auto& [bit, set] : bits)
+                sum = graph.add(sum, graph.select(set, graph.constant(std::exp2(static_cast<float>(bit))), graph.constant(0.0f)));
+            words[index] = sum;
+        }
+        return std::move(words);
+    }
+
     Vector runProgram(const PreshaderProgram& preshader) {
         if (preshader.opcodeOffset > code.size() || preshader.opcodeSize > code.size() - preshader.opcodeOffset) {
             fail("a preshader program lies outside the preshader code");

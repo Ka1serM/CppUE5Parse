@@ -38,6 +38,7 @@ private:
 };
 
 ConversionResult<CompiledShader> compileShader(std::span<const std::uint8_t> code, std::span<const std::string> legacyUniformBufferNames,
-                                               const runtime::FShaderCodeHash& hash, EGame game, const MaterialLayout& material, SpirvCache& cache);
+                                               const ShaderReflection::LooseBindings& loose, const runtime::FShaderCodeHash& hash, EGame game,
+                                               const MaterialLayout& material, SpirvCache& cache);
 
 }

@@ -6,6 +6,7 @@
 #include <charconv>
 #include <optional>
 #include <span>
+#include <string_view>
 
 #include "Conversion/Materials/Preshader.h"
 #include "Conversion/Shaders/EngineShaderParameterLayouts.h"
@@ -13,17 +14,29 @@
 namespace ue5parse::conversion {
 namespace {
 
+//! The vertex input ATTRIBUTE13 of the local vertex factory: the GPUScene primitive id in UE 4.22 to 4.27, the instance id offset from UE 5.0.
+enum class SceneDataAttribute { None, PrimitiveId, InstanceIdOffset };
+
+SceneDataAttribute sceneDataAttributeOf(const EGame game) {
+    if (game >= EGame::GAME_UE5_0)
+        return SceneDataAttribute::InstanceIdOffset;
+    if (game >= EGame::GAME_UE4_22)
+        return SceneDataAttribute::PrimitiveId;
+    return SceneDataAttribute::None;
+}
+
 class UnrealShaderInputs final : public ShaderInputs {
 public:
     UnrealShaderInputs(ExpressionGraph& graph, const AbsentValues absentValues, bool& absentValueRead, const CompiledMaterialShader& compiled,
                        const std::vector<ExprId>& material, const TextureSlots& textureSlots, const EngineValues& engine,
                        const std::span<const ParameterCollection> collections, std::vector<NumericParameter>& collectionParameters,
                        const EngineSymbols& symbols, const Interpolants& interpolants, const VertexFactory factory, const uint32_t particleBase,
-                       const VertexProjection projection, const std::span<const ShaderParameterLayoutMember> primitiveRecord)
+                       const VertexProjection projection, const std::span<const ShaderParameterLayoutMember> primitiveRecord, const EGame game)
         : graph(graph), absentValues(absentValues), absentValueRead(absentValueRead), shader(compiled.type), reflection(compiled.reflection),
           material(material), textureSlots(textureSlots), engine(engine), collections(collections), collectionParameters(collectionParameters),
           symbols(symbols), interpolants(interpolants), vertex(compiled.stage == ShaderStage::Vertex), skinned(vertex && isSkinned(compiled.reflection)),
-          factory(factory), particleBase(particleBase), projection(projection), primitiveRecord(primitiveRecord),
+          factory(factory), particleBase(particleBase), projection(projection), primitiveRecord(primitiveRecord), game(game),
+          sceneDataAttribute(sceneDataAttributeOf(game)),
           collectionBase(particleBase + (factory == VertexFactory::Mesh ? 0 : static_cast<uint32_t>(particleParameters.size()))) {}
 
     ExprId constantBuffer(const uint32_t reg, const uint32_t offset) override {
@@ -66,13 +79,20 @@ public:
             return graph.geometry(GeometryAttribute::PrimitiveId, 0);
         if (name == "View_ViewTilePosition")
             return graph.constant(0.0f);
-        if ((name == "View_RelativePreViewTranslation" || name == "View_PreViewTranslation") && word < 3)
+        if ((name == "View_RelativePreViewTranslation" || name == "View_PreViewTranslation" || name == "View_PreViewTranslationHigh") && word < 3)
             return graph.negate(translatedOrigin(word));
+        //! UE 5.4 splits the pre view translation into a high and a low part, and the high part holds all of it.
+        if (name == "View_PreViewTranslationLow")
+            return graph.constant(0.0f);
+        //! The view has no first person primitives, so the first person transform is the identity.
+        if ((name == "View_FirstPersonTransform" || name == "View_PrevFirstPersonTransform") && word < 16)
+            return graph.constant(word % 5 == 0 ? 1.0f : 0.0f);
         if ((name == "Primitive_LocalToWorld" || name == "Primitive_LocalToRelativeWorld") && word < 16)
             return localToWorld(word / 4)[word % 4];
         if ((name == "Primitive_WorldToLocal" || name == "Primitive_RelativeWorldToLocal") && word < 16)
             return worldToLocal(word / 4)[word % 4];
-        if (name == "Primitive_TilePosition")
+        //! Primitive_LocalToRelativeWorld holds the whole origin, so the large world position parts of the primitive are zero.
+        if (name == "Primitive_TilePosition" || name == "Primitive_PositionHigh")
             return graph.constant(0.0f);
         if (vertex && (name == "View_TranslatedWorldToClip" || name == "View_TranslatedWorldToClipArray")) {
             if (projection == VertexProjection::Identity)
@@ -148,13 +168,24 @@ public:
             return graph.geometry(GeometryAttribute::VertexColor, c);
         if (semantic == "PRIMITIVE_ID")
             return graph.geometry(GeometryAttribute::PrimitiveId, 0);
-        if (semantic == "TEXCOORD" && index == 7)
-            return graph.constant(c == 3 ? 1.0f : 0.0f);
-        if (semantic == "TEXCOORD" && (index == 8 || index == 9) && c < 3)
-            return graph.sub(position(c), translatedOrigin(c));
+        if (semantic == "TEXCOORD" && index >= 7 && index <= 9)
+            if (const auto value = basePassInterpolant(index, c))
+                return *value;
         if (const auto interpolant = interpolants.find({semantic, index}); interpolant != interpolants.end() && c < interpolant->second.size())
             return interpolant->second[c];
         return unknown("input " + semantic + std::to_string(index) + " is not provided");
+    }
+
+    //! The base pass PixelPosition is TEXCOORD7 before UE 4.7, TEXCOORD8 after VertexFog until UE 4.11 and then TEXCOORD9; UE 5.0 adds VertexCloudShadow.
+    std::optional<ExprId> basePassInterpolant(const uint32_t index, const uint32_t c) {
+        const uint32_t firstPosition = game < EGame::GAME_UE4_7 ? 7 : game < EGame::GAME_UE4_11 ? 8 : 9;
+        if (index >= firstPosition)
+            return c < 3 ? graph.sub(position(c), translatedOrigin(c)) : graph.constant(1.0f);
+        if (index == 7)
+            return graph.constant(c == 3 ? 1.0f : 0.0f);
+        if (game >= EGame::GAME_UE5_0)
+            return graph.constant(1.0f);
+        return std::nullopt;
     }
 
     ExprId frontFacing() override {
@@ -217,11 +248,15 @@ public:
         }
         if (vertex && name.starts_with("InstanceVF_VertexFetch_") && graph.isConstant(index))
             return instanceElement(name, static_cast<uint32_t>(graph.node(index).value));
-        if (vertex && name.starts_with("LocalVF_VertexFetch_") && graph.isConstant(index))
-            if (const auto element = vertexElement(name, static_cast<uint32_t>(graph.node(index).value)))
+        //! UE 4.19 binds the manual vertex fetch buffers as loose resources, without the LocalVF uniform buffer prefix of UE 4.20.
+        const std::string_view vertexFetch = std::string_view(name).starts_with("LocalVF_") ? std::string_view(name).substr(8) : std::string_view(name);
+        if (vertex && vertexFetch.starts_with("VertexFetch_") && graph.isConstant(index))
+            if (const auto element = vertexElement(vertexFetch, static_cast<uint32_t>(graph.node(index).value)))
                 return *element;
         //! dxil-spirv reads the float4 structured buffer one 32-bit word per fetch.
-        if (name == "View_PrimitiveSceneData")
+        if ((name == "View_InstanceSceneData" || name == "Scene_GPUScene_GPUSceneInstanceSceneData") && graph.isConstant(index))
+            return {instanceSceneWord(static_cast<uint32_t>(graph.node(index).value)), graph.constant(0.0f), graph.constant(0.0f), graph.constant(0.0f)};
+        if (name == "View_PrimitiveSceneData" || name == "Scene_GPUScene_GPUScenePrimitiveSceneData")
             if (const auto word = ownRecordWord(index))
                 if (const auto value = primitiveWord(*word))
                     return {*value, graph.constant(0.0f), graph.constant(0.0f), graph.constant(0.0f)};
@@ -308,6 +343,9 @@ private:
     }
 
     ExprId attribute(const std::string& semantic, const uint32_t index, const uint32_t c) {
+        //! The geometry is drawn as instance 0, whose GPUScene record is instanceSceneWord.
+        if (semantic == "SV_InstanceID")
+            return graph.constant(0.0f);
         if (semantic != "ATTRIBUTE")
             return unknown("vertex input " + semantic + std::to_string(index) + " is not provided");
         const uint32_t firstTexCoord = skinned ? 5 : 4;
@@ -328,6 +366,10 @@ private:
             const uint32_t channel = (index - firstTexCoord) * 2 + c / 2;
             return graph.geometry(static_cast<GeometryAttribute>(static_cast<uint32_t>(GeometryAttribute::TexCoord0) + channel), c % 2);
         }
+        if (sceneDataAttribute == SceneDataAttribute::PrimitiveId && !skinned && index == 13)
+            return graph.geometry(GeometryAttribute::PrimitiveId, 0);
+        if (sceneDataAttribute == SceneDataAttribute::InstanceIdOffset && !skinned && index == 13)
+            return graph.constant(0.0f);
         return unknown("vertex attribute " + std::to_string(index) + " is not provided");
     }
 
@@ -426,6 +468,12 @@ private:
         return graph.unary(ExprOp::Sqrt, squared);
     }
 
+    //! The GPUScene record of instance 0 (UE 5.0+): primitive 0 without flags and the compressed identity transform that DecodeTransform reads.
+    ExprId instanceSceneWord(const uint32_t word) {
+        static constexpr std::array<uint32_t, 4> rotationScale = {0x80008000u, 0x00004000u, 0xC000C000u, 0x0080C000u};
+        return graph.constant(std::bit_cast<float>(word / 4 == 1 ? rotationScale[word % 4] : 0u));
+    }
+
     std::array<ExprId, 4> instanceElement(const std::string& name, const uint32_t element) {
         std::array<ExprId, 4> result{};
         const uint32_t row = name.ends_with("InstanceTransformBuffer") ? element % 3 : 3;
@@ -434,19 +482,19 @@ private:
         return result;
     }
 
-    std::optional<std::array<ExprId, 4>> vertexElement(const std::string& name, const uint32_t element) {
+    std::optional<std::array<ExprId, 4>> vertexElement(const std::string_view name, const uint32_t element) {
         std::array<ExprId, 4> result{};
-        if (name == "LocalVF_VertexFetch_ColorComponentsBuffer") {
+        if (name == "VertexFetch_ColorComponentsBuffer") {
             for (uint32_t c = 0; c < 4; ++c)
                 result[c] = graph.geometry(GeometryAttribute::VertexColor, c < 3 ? 2 - c : c);
             return result;
         }
-        if (name == "LocalVF_VertexFetch_PackedTangentsBuffer" && element < 2) {
+        if (name == "VertexFetch_PackedTangentsBuffer" && element < 2) {
             for (uint32_t c = 0; c < 4; ++c)
                 result[c] = attribute("ATTRIBUTE", element + 1, c);
             return result;
         }
-        if (name == "LocalVF_VertexFetch_TexCoordBuffer" && element < 8) {
+        if (name == "VertexFetch_TexCoordBuffer" && element < 8) {
             const auto set = static_cast<GeometryAttribute>(static_cast<uint32_t>(GeometryAttribute::TexCoord0) + element);
             return std::array{graph.geometry(set, 0), graph.geometry(set, 1), graph.constant(0.0f), graph.constant(0.0f)};
         }
@@ -484,6 +532,9 @@ private:
     static constexpr float nearPlane = 1.0f;
 
     std::optional<uint32_t> ownRecordWord(const ExprId index) {
+        //! A constant index reads primitive 0, the primitive of instance 0.
+        if (graph.isConstant(index) && graph.node(index).value >= 0.0f)
+            return static_cast<uint32_t>(graph.node(index).value);
         const ExprId primitive = graph.geometry(GeometryAttribute::PrimitiveId, 0);
         ExprId record = index;
         float word = 0.0f;
@@ -720,6 +771,8 @@ private:
         };
         static const std::map<std::string, Field> fields = {
             {"Primitive_InvNonUniformScale", {4, 0, 3}},
+            {"Primitive_InvNonUniformScaleAndDeterminantSign", {4, 0, 4}},
+            {"Primitive_LocalToWorldDeterminantSign", {4, 3, 1}},
             {"Primitive_ObjectWorldPositionAndRadius", {5, 0, 4}},
             {"Primitive_ObjectRelativeWorldPositionAndRadius", {5, 0, 4}},
             {"Primitive_ObjectBoundsX", {19, 0, 1}},
@@ -793,6 +846,8 @@ private:
     const uint32_t particleBase;
     const VertexProjection projection;
     const std::span<const ShaderParameterLayoutMember> primitiveRecord;
+    const EGame game;
+    const SceneDataAttribute sceneDataAttribute;
     const uint32_t collectionBase;
 };
 
@@ -822,7 +877,7 @@ ShaderOutputs MaterialEvaluator::evaluate(const CompiledMaterialShader& shader, 
     const std::span<const ShaderParameterLayoutMember> primitiveRecord =
         layouts != nullptr ? layouts->primitiveRecord : std::span<const ShaderParameterLayoutMember>();
     UnrealShaderInputs inputs(graph, absentValues, absentValueRead, shader, material, textureSlots, engine, data.parameterCollections, collectionParameters,
-                              symbols, interpolants, data.vertexFactory, static_cast<uint32_t>(data.parameters.size()), projection, primitiveRecord);
+                              symbols, interpolants, data.vertexFactory, static_cast<uint32_t>(data.parameters.size()), projection, primitiveRecord, data.game);
     ShaderOutputs outputs = evaluateSpirv(*shader.spirv, graph, inputs);
     inputs.resolveProjection(outputs);
     readHullShaderPosition(shader.reflection, outputs);
@@ -880,6 +935,21 @@ EngineValues viewDefaults() {
         {"MobileBasePass_SceneTextures_AresStencilTexture", {0.0f, std::bit_cast<float>(8u), 0.0f, 0.0f}},
         //! With a zero stride, a vertex fetch index is the number of the element.
         {"LocalVF_VertexFetch_Parameters", {0.0f, 0.0f, 0.0f, 0.0f}},
+        {"VertexFetch_Parameters", {0.0f, 0.0f, 0.0f, 0.0f}},
+        //! With one instance per tile row, element e of instance 0 is element e of the instance buffer.
+        {"InstanceCulling_InstanceIdsBuffer", {0.0f, 0.0f, 0.0f, 0.0f}},
+        {"View_InstanceSceneDataSOAStride", {std::bit_cast<float>(1u)}},
+        {"Scene_GPUScene_InstanceDataSOAStride", {std::bit_cast<float>(1u)}},
+        {"Scene_GPUScene_GPUSceneInstanceDataTileSizeLog2", {0.0f}},
+        {"Scene_GPUScene_GPUSceneInstanceDataTileSizeMask", {0.0f}},
+        {"Scene_GPUScene_GPUSceneInstanceDataTileStride", {0.0f}},
+        //! UnrealKit exports decals as their own actors, so the surfaces receive no DBuffer decals.
+        {"Primitive_DecalReceiverMask", {0.0f}},
+        {"Primitive_UseVolumetricLightmapShadowFromStationaryLights", {0.0f}},
+        //! The clear values of the DBuffer textures, which mean no decal.
+        {"OpaqueBasePass_DBufferATexture", {0.0f, 0.0f, 0.0f, 1.0f}},
+        {"OpaqueBasePass_DBufferBTexture", {128.0f / 255.0f, 128.0f / 255.0f, 128.0f / 255.0f, 1.0f}},
+        {"OpaqueBasePass_DBufferCTexture", {0.0f, 0.0f, 0.0f, 1.0f}},
         //! UE 4.20 to 5.0 scale the roughness of a subsurface profile by 2 * profile.w for the deferred dual specular; 0.5 keeps the material roughness.
         {"OpaqueBasePass_Shared_SSProfilesTexture", {0.0f, 0.0f, 0.0f, 0.5f}},
         {"View_SSProfilesTexture", {0.0f, 0.0f, 0.0f, 0.5f}},

@@ -150,15 +150,15 @@ ConversionResult<Spirv> SpirvCache::convert(const runtime::FShaderCodeHash& hash
         entry = &entries[hash];
     }
     std::call_once(entry->converted, [&] {
-        entry->spirv = conversion::convert(container).and_then(optimize).transform([](std::vector<std::uint32_t> words) {
-            return std::make_shared<const std::vector<std::uint32_t>>(std::move(words));
-        });
+        entry->spirv = conversion::convert(container).and_then(optimize).transform(
+            [](std::vector<std::uint32_t> words) { return std::make_shared<const std::vector<std::uint32_t>>(std::move(words)); });
     });
     return entry->spirv;
 }
 
 ConversionResult<CompiledShader> compileShader(const std::span<const std::uint8_t> code, const std::span<const std::string> legacyUniformBufferNames,
-                                               const runtime::FShaderCodeHash& hash, const EGame game, const MaterialLayout& material, SpirvCache& cache) {
+                                               const ShaderReflection::LooseBindings& loose, const runtime::FShaderCodeHash& hash, const EGame game,
+                                               const MaterialLayout& material, SpirvCache& cache) {
     runtime::FD3D12ShaderData shader;
     if (auto read = shader.Read(code, game); !read)
         return conversionFailure(read.error());
@@ -166,7 +166,7 @@ ConversionResult<CompiledShader> compileShader(const std::span<const std::uint8_
         for (const std::string& name : legacyUniformBufferNames)
             shader.UniformBufferNames.Add(runtime::FString(name));
     CompiledShader compiled;
-    if (auto reflection = compiled.reflection.read(shader, game, material); !reflection)
+    if (auto reflection = compiled.reflection.read(shader, game, material, loose); !reflection)
         return std::unexpected(std::move(reflection.error()));
     auto spirv = cache.convert(hash, shader.Code);
     if (!spirv)

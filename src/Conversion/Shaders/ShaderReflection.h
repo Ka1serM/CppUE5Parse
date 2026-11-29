@@ -39,8 +39,17 @@ public:
         std::string name;
         std::uint32_t reg = 0;
     };
+    struct LooseParameter {
+        std::string name;
+        std::uint32_t reg = 0;
+        std::uint32_t offset = 0;
+    };
+    struct LooseBindings {
+        std::vector<Binding> resources;
+        std::vector<LooseParameter> parameters;
+    };
 
-    ConversionResult<void> read(const runtime::FD3D12ShaderData& code, EGame game, const MaterialLayout& material);
+    ConversionResult<void> read(const runtime::FD3D12ShaderData& code, EGame game, const MaterialLayout& material, const LooseBindings& loose);
 
     const SignatureElement* input(std::uint32_t reg, std::uint32_t component) const;
     const std::vector<SignatureElement>& getInputs() const { return inputs; }

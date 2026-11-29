@@ -256,16 +256,20 @@ std::vector<const UTexture*> getReferencedTextures(const UMaterialInterface& own
 
 std::vector<const UMaterialParameterCollection*> getParameterCollections(const UMaterialInterface& owner, const TArray<FGuid>& ids) {
     std::vector<const UMaterialParameterCollection*> result(static_cast<std::size_t>(ids.Num()));
-    const FMaterialCachedExpressionData* data = owner.GetCachedExpressionData();
-    if (data == nullptr)
-        return result;
-    for (const FMaterialParameterCollectionInfo& info : data->ParameterCollectionInfos) {
-        if (info.ParameterCollection == nullptr)
-            continue;
-        for (int32 index = 0; index < ids.Num(); ++index)
-            if (ids[index] == info.StateId)
-                result[static_cast<std::size_t>(index)] = info.ParameterCollection.Get();
-    }
+    const auto add = [&](const TArray<FMaterialParameterCollectionInfo>& infos) {
+        for (const FMaterialParameterCollectionInfo& info : infos) {
+            if (info.ParameterCollection == nullptr)
+                continue;
+            for (int32 index = 0; index < ids.Num(); ++index)
+                if (ids[index] == info.StateId)
+                    result[static_cast<std::size_t>(index)] = info.ParameterCollection.Get();
+        }
+    };
+    //! UE 4.24 and older keep the parameter collections of a material in UMaterial::MaterialParameterCollectionInfos, not in cached expression data.
+    if (const UMaterial* base = owner.GetMaterial())
+        add(base->MaterialParameterCollectionInfos);
+    if (const FMaterialCachedExpressionData* data = owner.GetCachedExpressionData())
+        add(data->ParameterCollectionInfos);
     return result;
 }
 
@@ -308,6 +312,27 @@ Result<MaterialNumericParameterValue> getNumericParameter(const UMaterialInterfa
             std::memcpy(&value, defaults.data() + numeric.DefaultValueOffset, sizeof(float));
         }
         parameter.value.R = value;
+        return parameter;
+    }
+    //! A dynamic switch keeps its default as one bool byte and reaches the preshader as a scalar of zero or one.
+    if (numeric.ParameterType == EMaterialParameterType::StaticSwitch) {
+        bool value = false;
+        if (!material.GetStaticSwitchParameterValue(info, value, true)) {
+            if (numeric.DefaultValueOffset + sizeof(uint8) > defaults.size())
+                return fail(ErrorCode::InvalidData, "ExportMaterialShaders.DefaultValueOffset", numeric.DefaultValueOffset);
+            value = defaults[numeric.DefaultValueOffset] != 0u;
+        }
+        parameter.value.R = value ? 1.0f : 0.0f;
+        return parameter;
+    }
+    if (numeric.ParameterType == EMaterialParameterType::DoubleVector) {
+        FVector4d value;
+        if (!material.GetDoubleVectorParameterValue(info, value, true)) {
+            if (numeric.DefaultValueOffset + sizeof(FVector4d) > defaults.size())
+                return fail(ErrorCode::InvalidData, "ExportMaterialShaders.DefaultValueOffset", numeric.DefaultValueOffset);
+            std::memcpy(&value, defaults.data() + numeric.DefaultValueOffset, sizeof(FVector4d));
+        }
+        parameter.value = {static_cast<float>(value.X), static_cast<float>(value.Y), static_cast<float>(value.Z), static_cast<float>(value.W)};
         return parameter;
     }
     if (numeric.ParameterType != EMaterialParameterType::Vector)
@@ -468,7 +493,12 @@ Result<MaterialShaderExport> exportMaterialShaders(const UMaterialInterface& mat
         Result<std::vector<std::string>> names = getLegacyUniformBufferNames(*info->shader, GetRuntimeProvider().getGame());
         if (!names)
             return std::unexpected(names.error());
-        exported.shaders.push_back({info->typeName, info->shader->GetFrequency(), std::move(*code), *hash, std::move(*names)});
+        ShaderReflection::LooseBindings loose;
+        for (const FShaderLegacyResource& resource : info->shader->LegacyResources)
+            loose.resources.push_back({nameString(resource.Name), resource.BaseIndex});
+        for (const FShaderLegacyParameter& parameter : info->shader->LegacyParameters)
+            loose.parameters.push_back({nameString(parameter.Name), parameter.BufferIndex, parameter.BaseIndex});
+        exported.shaders.push_back({info->typeName, info->shader->GetFrequency(), std::move(*code), *hash, std::move(*names), std::move(loose)});
     }
 
     const FUniformExpressionSet& expressions = exported.shaderMap->Content.MaterialCompilationOutput.UniformExpressionSet;

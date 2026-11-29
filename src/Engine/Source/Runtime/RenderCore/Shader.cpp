@@ -1,6 +1,8 @@
 #include "Engine/Source/Runtime/RenderCore/Shader.h"
 
 #include <algorithm>
+#include <array>
+#include <string_view>
 
 #include "Engine/Source/Runtime/Core/UObject/DevObjectVersion.h"
 
@@ -338,10 +340,43 @@ bool IsLegacyShaderBaseAt(std::span<const std::byte> Bytes, int64 BaseOffset, st
     return !Layout.IsError() && Layout.GetRemaining() == 0 && Probe.IsResourceOfShader();
 }
 
+//! FVertexFactoryParameterRef writes the type name, the frequency, the source hash and the end offset before the parameters of the vertex factory.
+void ReadLegacyLocalVertexFetchResources(std::span<const std::byte> Parameters, std::span<const std::byte> VFTypeNameBytes, int64 CookedStart,
+                                         const FArchive& Source, FShader& Shader) {
+    constexpr int64 HeaderSize = SerializedNameSize + 1 + static_cast<int64>(sizeof(FSHAHash)) + static_cast<int64>(sizeof(int32));
+    //! UE 4.19 writes a bool, two FShaderParameter (base index, size, buffer) and four FShaderResourceParameter.
+    constexpr int64 ParametersSize = 4 + 6 * 2 + 4 * 4;
+    constexpr std::array<std::string_view, 4> Names{"VertexFetch_PositionBuffer", "VertexFetch_TexCoordBuffer", "VertexFetch_PackedTangentsBuffer",
+                                                    "VertexFetch_ColorComponentsBuffer"};
+    const int64 Size = static_cast<int64>(Parameters.size());
+    for (int64 Offset = 0; Offset + HeaderSize + ParametersSize <= Size; Offset++) {
+        if (!std::ranges::equal(Parameters.subspan(static_cast<std::size_t>(Offset), VFTypeNameBytes.size()), VFTypeNameBytes))
+            continue;
+        if (static_cast<uint8>(Parameters[static_cast<std::size_t>(Offset + SerializedNameSize)]) != static_cast<uint8>(Shader.GetFrequency()))
+            continue;
+        FShaderLayoutReader Reader(Parameters.subspan(static_cast<std::size_t>(Offset + HeaderSize - 4)), Source);
+        if (Reader.Read<int32>() != CookedStart + Offset + HeaderSize + ParametersSize)
+            continue;
+        Reader.SkipBytes(4 + 6);
+        const uint16 ParametersBaseIndex = Reader.Read<uint16>();
+        const uint16 ParametersNumBytes = Reader.Read<uint16>();
+        const uint16 ParametersBufferIndex = Reader.Read<uint16>();
+        if (ParametersNumBytes > 0u)
+            Shader.LegacyParameters.Add({MakeName("VertexFetch_Parameters"), ParametersBufferIndex, ParametersBaseIndex});
+        for (const std::string_view Name : Names) {
+            const uint16 BaseIndex = Reader.Read<uint16>();
+            if (Reader.Read<uint16>() > 0u)
+                Shader.LegacyResources.Add({MakeName(Name), BaseIndex});
+        }
+        return;
+    }
+}
+
 //! A shader class writes its unknown parameters before FShader::SerializeBase, so the base is found by its type name and its resource.
 void SerializeLegacyShader(FArchive& Ar, std::span<const std::byte> TypeNameBytes, FLegacyShader& Value) {
     const int64 EndOffset = Ar.GetGame() >= EGame::GAME_UE4_20 ? Ar.Read<int64>() : Ar.Read<int32>();
     const int64 Start = Ar.Tell();
+    const int64 CookedStart = Ar.GetCookedPosition();
     const int64 End = EndOffset - (Ar.GetCookedPosition() - Start);
     if (Ar.IsError() || End < Start || End > Ar.TotalSize()) {
         Ar.SetError(ErrorCode::InvalidData, "FShader.EndOffset");
@@ -354,6 +389,11 @@ void SerializeLegacyShader(FArchive& Ar, std::span<const std::byte> TypeNameByte
             continue;
         Ar.Seek(Start + BaseOffset);
         SerializeLegacyShaderBase(Ar, Value);
+        if (Ar.GetGame() >= EGame::GAME_UE4_19 && Ar.GetGame() < EGame::GAME_UE4_20) {
+            const int64 VFTypeNameOffset = BaseOffset + static_cast<int64>(sizeof(FSHAHash)) * 2 + SerializedNameSize;
+            ReadLegacyLocalVertexFetchResources(Bytes.first(static_cast<std::size_t>(BaseOffset)),
+                                                Bytes.subspan(static_cast<std::size_t>(VFTypeNameOffset), SerializedNameSize), CookedStart, Ar, Value.Shader);
+        }
         if (Ar.GetGame() >= EGame::GAME_UE4_11)
             return;
         FShaderLayoutReader Parameters(Bytes.first(static_cast<std::size_t>(BaseOffset)), Ar);

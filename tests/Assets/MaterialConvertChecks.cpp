@@ -658,8 +658,12 @@ void convertMaterial(const Cook& cook, const rt::FShaderCodeLibrary& library, cv
     std::vector<cv::ShaderData> shaderData;
     for (std::size_t index = 0; index < exported->shaders.size(); ++index) {
         const cv::MaterialShaderCode& code = exported->shaders[index];
-        shaderData.push_back(
-            {code.typeName, stages[index], {reinterpret_cast<const uint8_t*>(code.code.data()), code.code.size()}, code.hash, code.uniformBufferNames});
+        shaderData.push_back({code.typeName,
+                              stages[index],
+                              {reinterpret_cast<const uint8_t*>(code.code.data()), code.code.size()},
+                              code.hash,
+                              code.uniformBufferNames,
+                              &code.loose});
     }
     const rt::FUniformExpressionSet& expressions = exported->shaderMap->Content.MaterialCompilationOutput.UniformExpressionSet;
     std::vector<cv::NumericParameter> parameters;

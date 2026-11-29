@@ -194,7 +194,8 @@ void appendStructMembers(const Metadata& metadata, const std::map<std::string, s
 
 }
 
-ConversionResult<void> ShaderReflection::read(const runtime::FD3D12ShaderData& code, const EGame game, const MaterialLayout& material) {
+ConversionResult<void> ShaderReflection::read(const runtime::FD3D12ShaderData& code, const EGame game, const MaterialLayout& material,
+                                              const LooseBindings& loose) {
     const auto parts = chunks(code.Code);
     if (!parts)
         return std::unexpected(parts.error());
@@ -242,6 +243,14 @@ ConversionResult<void> ShaderReflection::read(const runtime::FD3D12ShaderData& c
         std::ranges::stable_sort(buffer.members, {}, &Member::offset);
     }
 
+    textures.insert(textures.end(), loose.resources.begin(), loose.resources.end());
+    for (const LooseParameter& parameter : loose.parameters) {
+        auto buffer = std::ranges::find(constantBuffers, parameter.reg, &ConstantBuffer::reg);
+        if (buffer == constantBuffers.end())
+            buffer = constantBuffers.insert(buffer, ConstantBuffer{.name = "$Globals", .reg = parameter.reg, .members = {}});
+        buffer->members.push_back({parameter.name, parameter.offset});
+        std::ranges::stable_sort(buffer->members, {}, &Member::offset);
+    }
     for (const runtime::TArray<std::uint32_t>* map : {&code.ShaderResourceTable.TextureMap, &code.ShaderResourceTable.ShaderResourceViewMap}) {
         const auto entries = runtime::GetResourceTableEntries({map->GetData(), static_cast<std::size_t>(map->Num())});
         if (!entries)

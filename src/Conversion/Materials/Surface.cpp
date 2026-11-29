@@ -9,6 +9,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "Conversion/Materials/GBufferLayout.h"
+
 namespace ue5parse::conversion {
 namespace {
 
@@ -38,27 +40,29 @@ SurfaceAttributes gbufferAttributes(MaterialEvaluator& evaluator, const Compiled
     //! Before UE 5.4 the generated GBuffer layout of an unlit material has only the scene color and the velocity.
     if (outputs.targets.size() < 4)
         return sceneColorAttributes(graph, outputs, blendMode);
-    const auto& color = outputs.targets[0];
-    const auto& gbufferA = outputs.targets[1];
-    const auto& gbufferB = outputs.targets[2];
-    const auto& gbufferC = outputs.targets[3];
+    const GBufferLayout& layout = getGBufferLayout(evaluator.getMaterial().game);
+    if (outputs.targets.size() < layout.targetCount()) {
+        graph.fail("The base pass writes no complete GBuffer.");
+        return {};
+    }
+    const auto read = [&](const GBufferChannel channel, const uint32_t offset) { return outputs.targets[channel.target][channel.component + offset]; };
 
     SurfaceAttributes surface;
-    surface.baseColor = {gbufferC[0], gbufferC[1], gbufferC[2]};
-    for (uint32_t i = 0; i < 3; ++i)
-        surface.normal[i] = graph.sub(graph.mul(gbufferA[i], graph.constant(2.0f)), graph.constant(1.0f));
-    surface.metallic = gbufferB[0];
-    surface.specular = gbufferB[1];
-    surface.roughness = gbufferB[2];
-    //! UE 4.7 and older write the roughness to GBufferD.r so that deferred decals can blend it.
-    if (evaluator.getMaterial().game < EGame::GAME_UE4_8) {
-        if (outputs.targets.size() < 5) {
-            graph.fail("The base pass writes no GBufferD.");
-            return {};
-        }
-        surface.roughness = outputs.targets[4][0];
+    for (uint32_t c = 0; c < 3; ++c) {
+        const ExprId baseColor = read(layout.baseColor, c);
+        surface.baseColor[c] = layout.baseColorEncoding == BaseColorEncoding::Gamma2 ? graph.mul(baseColor, baseColor) : baseColor;
+        surface.normal[c] = graph.sub(graph.mul(read(layout.normal, c), graph.constant(2.0f)), graph.constant(1.0f));
+        surface.emission[c] = read(layout.sceneColor, c);
     }
-    surface.emission = {color[0], color[1], color[2]};
+    surface.metallic = read(layout.metallic, 0);
+    surface.specular = read(layout.specular, 0);
+    surface.roughness = read(layout.roughness, 0);
+    const ExprId shadingModel = graph.mul(read(layout.shadingModel, 0), graph.constant(layout.shadingModelScale));
+    for (const uint32_t model : layout.subsurfaceModels) {
+        const ExprId above = graph.less(graph.constant(static_cast<float>(model) - 0.5f), shadingModel);
+        const ExprId below = graph.less(shadingModel, graph.constant(static_cast<float>(model) + 0.5f));
+        surface.metallic = graph.select(graph.logicalAnd(above, below), graph.constant(0.0f), surface.metallic);
+    }
     if (blendMode == BlendMode::Masked)
         surface.opacity = graph.select(outputs.discard, graph.constant(0.0f), graph.constant(1.0f));
     return surface;

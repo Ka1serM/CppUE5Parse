@@ -113,6 +113,17 @@ struct FShaderUniformBufferParameter {
     bool IsBound() const { return BaseIndex != UnboundIndex; }
 };
 
+struct FShaderLegacyResource {
+    FName Name;
+    uint16 BaseIndex = 0u;
+};
+
+struct FShaderLegacyParameter {
+    FName Name;
+    uint16 BufferIndex = 0u;
+    uint16 BaseIndex = 0u;
+};
+
 class FShader {
 public:
     static constexpr uint32 FrozenAlignment = 8u;
@@ -125,6 +136,9 @@ public:
     TArray<FName> UniformBufferParameterStructNames;
     FShaderUniformBufferParameter MaterialUniformBuffer{FShaderUniformBufferParameter::UnboundIndex};
     TArray<FShaderUniformBufferParameter> ParameterCollectionUniformBuffers;
+    //! UE 4.19 binds the manual vertex fetch buffers of FLocalVertexFactory as loose shader resources, which the stripped shader code does not name.
+    TArray<FShaderLegacyResource> LegacyResources;
+    TArray<FShaderLegacyParameter> LegacyParameters;
     int32 Type = INDEX_NONE;
     int32 VFType = INDEX_NONE;
     FShaderTarget Target;

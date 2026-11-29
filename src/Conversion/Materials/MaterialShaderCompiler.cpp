@@ -8,8 +8,10 @@
 namespace ue5parse::conversion {
 
 ConversionResult<CompiledMaterialShader> compileMaterialShader(const MaterialData& data, const ShaderData& shader, SpirvCache& cache) {
+    static const ShaderReflection::LooseBindings noLooseBindings;
+    const ShaderReflection::LooseBindings& loose = shader.loose != nullptr ? *shader.loose : noLooseBindings;
     ConversionResult<CompiledShader> compiled =
-        compileShader(shader.code, shader.uniformBufferNames, shader.hash, data.game, MaterialLayout(*data.uniformExpressions, data.game), cache);
+        compileShader(shader.code, shader.uniformBufferNames, loose, shader.hash, data.game, MaterialLayout(*data.uniformExpressions, data.game), cache);
     if (!compiled)
         return std::unexpected(std::move(compiled.error()));
     return CompiledMaterialShader{

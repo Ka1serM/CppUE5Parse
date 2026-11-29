@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "Conversion/Shaders/ShaderReflection.h"
 #include "CppUE5Parse/Core/Result.h"
 #include "Engine/Source/Runtime/Engine/Engine/TextureDefines.h"
 #include "Engine/Source/Runtime/Engine/MaterialShared.h"
@@ -41,6 +42,7 @@ struct MaterialShaderCode {
     std::vector<std::byte> code;
     runtime::FShaderCodeHash hash;
     std::vector<std::string> uniformBufferNames;
+    ShaderReflection::LooseBindings loose;
 };
 
 struct MaterialNumericParameterValue {
