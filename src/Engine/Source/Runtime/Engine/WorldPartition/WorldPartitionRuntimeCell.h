@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/Source/Runtime/Engine/WorldPartition/DataLayer/DataLayerInstance.h"
 #include "Engine/Source/Runtime/Engine/WorldPartition/DataLayer/DataLayerInstanceNames.h"
 #include "Engine/Source/Runtime/Engine/WorldPartition/WorldPartitionRuntimeCellData.h"
 
@@ -7,7 +8,9 @@
 
 namespace ue5parse::runtime {
 
+class AWorldDataLayers;
 class UWorldPartitionLevelStreamingDynamic;
+enum class EWorldPartitionDataLayersLogicOperator : uint8;
 
 USTRUCT()
 struct FWorldPartitionRuntimeCellDebugInfo {
@@ -30,6 +33,10 @@ class UWorldPartitionRuntimeCell : public UObject {
     GENERATED_BODY()
 public:
     explicit UWorldPartitionRuntimeCell(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer) {}
+
+    //! A cell without data layers is activated; the external data layer caps the state that the other data layers give.
+    EDataLayerRuntimeState GetCellEffectiveWantedState(const AWorldDataLayers* WorldDataLayers,
+                                                       EWorldPartitionDataLayersLogicOperator DataLayersLogicOperator) const;
 
     UPROPERTY()
     bool bIsAlwaysLoaded = false;

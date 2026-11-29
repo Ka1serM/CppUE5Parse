@@ -19,6 +19,10 @@ UCLASS()
 class UDataLayerAsset : public UDataAsset {
     GENERATED_BODY()
 public:
+    //! A private data layer asset is an editor data layer owned by a UDataLayerInstancePrivate.
+    bool IsPrivate() const;
+    bool IsRuntime() const { return !IsPrivate() && DataLayerType == EDataLayerType::Runtime; }
+
     UPROPERTY()
     EDataLayerType DataLayerType = EDataLayerType::Runtime;
     UPROPERTY()
