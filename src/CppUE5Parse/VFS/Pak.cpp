@@ -14,6 +14,7 @@
 #include "CppUE5Parse/GameTypes/GameForPeace/GameForPeaceIni.h"
 #include "CppUE5Parse/GameTypes/NevernessToEverness/NevernessToEvernessIni.h"
 #include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
+#include "CppUE5Parse/GameTypes/SleeplessWilds/SleeplessWildsOodle.h"
 #include "CppUE5Parse/GameTypes/Snowbreak/SnowbreakLua.h"
 #include "CppUE5Parse/GameTypes/Strinova/StrinovaLua.h"
 #include "CppUE5Parse/VFS/BlockReader.h"
@@ -1206,6 +1207,7 @@ public:
         if (entry.encrypted && entry.encryptedLimit != UINT32_MAX)
             encryptedSizes = getEncryptedBlockSizes(blocks, entry.encryptedLimit);
         centuryPwc = pak.info.game == EGame::GAME_CenturyAgeofAshes && pak.info.getMethodName(entry.compressionMethodIndex) == "PWC";
+        sleeplessWildsOodle = pak.info.game == EGame::GAME_SleeplessWilds && pak.info.getMethodName(entry.compressionMethodIndex) == "Oodle";
     }
 
     Result<StoredBlock> getBlock(std::size_t index) const override {
@@ -1226,7 +1228,7 @@ public:
         std::uint64_t blockSize = entry.compressionBlockSize;
         block.uncompressedSize = static_cast<std::size_t>(std::min<std::uint64_t>(blockSize, entry.uncompressedSize - index * blockSize));
         block.decompressor = pak.decompressors[entry.compressionMethodIndex];
-        block.encrypted = entry.encrypted || hasBlockTransform(pak.info.game) || centuryPwc;
+        block.encrypted = entry.encrypted || hasBlockTransform(pak.info.game) || centuryPwc || sleeplessWildsOodle;
         return block;
     }
 
@@ -1242,6 +1244,8 @@ public:
         transformBlock(pak.info.game, stored);
         if (centuryPwc)
             decryptCenturyPwc(stored.first(std::min<std::size_t>(static_cast<std::size_t>(blocks[index].end - blocks[index].start), stored.size())));
+        if (sleeplessWildsOodle)
+            fixSleeplessWildsOodleHeader(stored);
         return {};
     }
 
@@ -1251,6 +1255,7 @@ private:
     std::span<const FPakCompressedBlock> blocks;
     std::vector<std::uint32_t> encryptedSizes;
     bool centuryPwc = false;
+    bool sleeplessWildsOodle = false;
 };
 
 std::uint64_t PakFile::getFileSize(std::size_t index) const {

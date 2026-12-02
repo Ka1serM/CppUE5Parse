@@ -8,6 +8,7 @@
 
 #include "CppUE5Parse/Crypto/Blake3.h"
 #include "CppUE5Parse/GameTypes/Century/CenturyDecrypt.h"
+#include "CppUE5Parse/GameTypes/SleeplessWilds/SleeplessWildsOodle.h"
 #include "CppUE5Parse/VFS/Pak.h"
 #include "Test.h"
 
@@ -425,4 +426,14 @@ TEST(archeAgeWarEncodedHeaderPadding) {
     auto entry = decodePakEntry(encoded.span(), 0, info, entries);
     REQUIRE(entry.has_value());
     CHECK(entries.entries[*entry].getHeaderSize(info) == 54);
+}
+
+TEST(sleeplessWildsOodleHeaderFix) {
+    std::byte block[] = {std::byte{0x8C}, std::byte{0x14}, std::byte{0x14}};
+    ue5parse::fixSleeplessWildsOodleHeader(block);
+    CHECK(block[1] == std::byte{0x0C});
+    CHECK(block[2] == std::byte{0x14});
+    std::byte other[] = {std::byte{0x8C}, std::byte{0x0A}};
+    ue5parse::fixSleeplessWildsOodleHeader(other);
+    CHECK(other[1] == std::byte{0x0A});
 }
