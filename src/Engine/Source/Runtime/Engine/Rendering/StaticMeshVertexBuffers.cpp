@@ -1,5 +1,7 @@
 #include <utility>
 
+#include "CppUE5Parse/Package/Package.h"
+#include "Engine/Source/Runtime/CoreUObject/UObject/LinkerLoad.h"
 #include "Engine/Source/Runtime/Engine/EngineUtils.h"
 #include "Engine/Source/Runtime/Engine/PackedNormal.h"
 #include "Engine/Source/Runtime/Engine/RawIndexBuffer.h"
@@ -13,8 +15,9 @@ namespace ue5parse::runtime {
 namespace {
 
 bool ReadBulkHeader(FArchive& Ar, int32 ElementSize, int32& OutCount) {
-    int32 SerializedElementSize = 0;
-    Ar << SerializedElementSize;
+    int32 SerializedElementSize = ElementSize;
+    if (HasBulkSerializedElementSize(Ar))
+        Ar << SerializedElementSize;
     OutCount = Ar.ReadCount(ElementSize);
     if (Ar.IsError())
         return false;
@@ -127,6 +130,21 @@ void SerializeSuicideSquadPositions(FArchive& Ar, uint32& Stride, uint32& NumVer
     });
 }
 
+void SerializeLifeIsStrangePositions(FArchive& Ar, uint32& Stride, uint32& NumVertices, TArray<FVector3f>& OutPositions) {
+    Ar << Stride << NumVertices;
+    const FLinkerLoad* Linker = Ar.GetLinker();
+    if (Linker == nullptr) {
+        Ar.SetError(ErrorCode::InvalidData, "FPositionVertexBuffer.LifeIsStrange.Linker");
+        return;
+    }
+    const int32 LicenseeVersion = Linker->GetPackage().getLicenseeVersion();
+    if (LicenseeVersion >= 18)
+        Ar.SkipBytes(4 + 4);
+    if (LicenseeVersion >= 20)
+        Ar.SkipBytes(12 + 12);
+    ReadFullPositions(Ar, OutPositions);
+}
+
 bool SerializeGamePositions(FArchive& Ar, uint32& Stride, uint32& NumVertices, TArray<FVector3f>& OutPositions) {
     switch (Ar.GetGame()) {
     case EGame::GAME_Undawn:
@@ -159,6 +177,9 @@ bool SerializeGamePositions(FArchive& Ar, uint32& Stride, uint32& NumVertices, T
     }
     case EGame::GAME_SuicideSquad:
         SerializeSuicideSquadPositions(Ar, Stride, NumVertices, OutPositions);
+        return true;
+    case EGame::GAME_LifeIsStrange:
+        SerializeLifeIsStrangePositions(Ar, Stride, NumVertices, OutPositions);
         return true;
     default:
         return false;
@@ -252,6 +273,27 @@ FMeshTangents ReadTangents(FArchive& Ar, bool bHighPrecision) {
     return Tangent;
 }
 
+namespace {
+
+//! UE3 packs a normal as unsigned bytes, UE4 as signed bytes.
+FVector4f ReadUE3PackedNormal(FArchive& Ar) {
+    FPackedNormal Normal;
+    Ar << Normal.Packed;
+    Normal.Packed ^= 0x80808080u;
+    return Normal.ToFVector4f();
+}
+
+FMeshTangents ReadUE3Tangents(FArchive& Ar, bool bHasTangentY) {
+    FMeshTangents Tangent;
+    Tangent.TangentX = ReadUE3PackedNormal(Ar);
+    if (bHasTangentY)
+        ReadUE3PackedNormal(Ar);
+    Tangent.TangentZ = ReadUE3PackedNormal(Ar);
+    return Tangent;
+}
+
+}
+
 FVector2f ReadUV(FArchive& Ar, bool bFullPrecision) {
     FVector2f UV;
     if (bFullPrecision) {
@@ -280,6 +322,50 @@ void FStaticMeshVertexBuffer::SerializeInterleaved(FArchive& Ar) {
         for (uint32 Channel = 0; Channel < NumTexCoords; Channel++)
             TexCoords.Add(ReadUV(Ar, bUseFullPrecisionUVs));
     }
+}
+
+void FStaticMeshVertexBuffer::SerializeUE3(FArchive& Ar, TArray<FVector3f>& OutPositions, TArray<FColor>& OutColors) {
+    using V3 = EUnrealEngineObjectUE3Version;
+    uint32 Stride = 0;
+    Ar << NumTexCoords << Stride << NumVertices;
+    bUseFullPrecisionUVs = true;
+    if (Ar.UEVer() >= V3::AddedFullPrecisionUV)
+        Ar << bUseFullPrecisionUVs;
+    if (Ar.IsError())
+        return;
+    if (NumTexCoords > 8) {
+        Ar.SetError(ErrorCode::InvalidData, "FStaticMeshVertexBuffer.NumTexCoords");
+        return;
+    }
+    const bool bHasPosition = Ar.UEVer() < V3::MovedColorFromUVItem;
+    const bool bHasTangentY = Ar.UEVer() < V3::AddedRemovedNormal;
+    const bool bHasColor =
+        Ar.UEVer() >= V3::STATICMESH_VERTEXCOLOR && Ar.UEVer() < V3::MESH_PAINT_SYSTEM && Ar.GetGame() != EGame::GAME_APBReloaded;
+    const int32 ElementSize = (bHasPosition ? 12 + 4 : 0) + (bHasTangentY ? 3 : 2) * 4 + (bHasColor ? 4 : 0)
+                              + static_cast<int32>(NumTexCoords) * (bUseFullPrecisionUVs ? 8 : 4);
+    int32 Count = 0;
+    if (!ReadBulkHeader(Ar, ElementSize, Count))
+        return;
+    Tangents.Empty(Count);
+    TexCoords.Empty(Count * static_cast<int32>(NumTexCoords));
+    OutPositions.Empty(bHasPosition ? Count : 0);
+    OutColors.Empty(bHasPosition || bHasColor ? Count : 0);
+    for (int32 Vertex = 0; Vertex < Count && !Ar.IsError(); Vertex++) {
+        FColor Color;
+        if (bHasPosition) {
+            FVector3f Position;
+            Ar << Position.X << Position.Y << Position.Z << Color;
+            OutPositions.Add(Position);
+        }
+        Tangents.Add(ReadUE3Tangents(Ar, bHasTangentY));
+        if (bHasColor)
+            Ar << Color;
+        if (bHasPosition || bHasColor)
+            OutColors.Add(Color);
+        for (uint32 Channel = 0; Channel < NumTexCoords; Channel++)
+            TexCoords.Add(ReadUV(Ar, bUseFullPrecisionUVs));
+    }
+    NumVertices = static_cast<uint32>(Count);
 }
 
 void FStaticMeshVertexBuffer::Serialize(FArchive& Ar) {
@@ -380,7 +466,7 @@ void FColorVertexBuffer::Init(TArray<FColor>&& InVertexData) {
 }
 
 void FColorVertexBuffer::Serialize(FArchive& Ar) {
-    FStripDataFlags StripFlags(Ar);
+    FStripDataFlags StripFlags(Ar, EUnrealEngineObjectUE4Version::STATIC_SKELETAL_MESH_SERIALIZATION_FIX);
     Ar << Stride << NumVertices;
     if (Ar.IsError() || StripFlags.IsAudioVisualDataStripped() || NumVertices == 0)
         return;
