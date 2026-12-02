@@ -552,3 +552,96 @@ TEST(seaOfThievesIndexDecryptsEachString) {
     REQUIRE(files.size() == 1);
     CHECK(files["Athena/Maps/s.txt"] == toBytes(content));
 }
+
+namespace {
+
+//! A Zstd frame with one raw block.
+std::vector<std::byte> makeRawZstdFrame(std::span<const std::byte> content) {
+    Bytes frame;
+    frame.put<std::uint32_t>(0xFD2FB528);
+    frame.put<std::uint8_t>(0x20);
+    frame.put<std::uint8_t>(static_cast<std::uint8_t>(content.size()));
+    std::uint32_t header = 1 | static_cast<std::uint32_t>(content.size() << 3);
+    frame.put<std::uint8_t>(static_cast<std::uint8_t>(header));
+    frame.put<std::uint8_t>(static_cast<std::uint8_t>(header >> 8));
+    frame.put<std::uint8_t>(static_cast<std::uint8_t>(header >> 16));
+    frame.append(content);
+    return frame.data;
+}
+
+void writePubgMobileEntry(Bytes& out, std::uint64_t offset, std::uint64_t size, std::uint64_t uncompressedSize, std::int32_t method,
+                          std::span<const ue5parse::FPakCompressedBlock> blocks, std::uint32_t blockSize, bool encrypted, std::int32_t encryptionMethod,
+                          std::uint32_t keyId) {
+    out.fill(20, 0);
+    out.put(offset);
+    out.put(uncompressedSize);
+    out.put(method);
+    out.put(size);
+    out.fill(21, 0);
+    if (method != 0) {
+        out.put(static_cast<std::uint32_t>(blocks.size()));
+        for (const ue5parse::FPakCompressedBlock& block : blocks) {
+            out.put(block.start);
+            out.put(block.end);
+        }
+    }
+    out.put(blockSize);
+    out.put<std::uint8_t>(encrypted ? 1 : 0);
+    out.put(encryptionMethod);
+    out.put(keyId);
+}
+
+}
+
+TEST(pubgMobilePakReadsChainedXorAndShuffledBlocks) {
+    Bytes pak;
+    std::string_view xorContent = "PUBG Mobile chained XOR content.";
+    std::vector<std::byte> stored = toBytes(xorContent);
+    constexpr std::array<std::uint8_t, 4> xorKey = {0xE5, 0x5B, 0x4E, 0xD1};
+    for (std::size_t i = stored.size(); i-- > 4;)
+        stored[i] ^= stored[i - 4];
+    for (std::size_t i = 0; i < 4; i++)
+        stored[i] ^= static_cast<std::byte>(xorKey[i]);
+    std::uint64_t xorOffset = pak.data.size();
+    pak.append(stored);
+
+    //! CUE4Parse stores logical block 0 of a four-block shuffled entry at position 3, and blocks 1 to 3 at positions 0 to 2.
+    std::string_view zstdContent = "pubg shuffled!!!";
+    std::vector<std::byte> plain = toBytes(zstdContent);
+    constexpr std::size_t storedOrder[] = {1, 2, 3, 0};
+    std::vector<ue5parse::FPakCompressedBlock> blocks;
+    std::uint64_t zstdOffset = pak.data.size();
+    for (std::size_t logical : storedOrder) {
+        std::vector<std::byte> frame = makeRawZstdFrame(std::span(plain).subspan(logical * 4, 4));
+        blocks.push_back({pak.data.size(), pak.data.size() + frame.size()});
+        pak.append(frame);
+    }
+    std::uint64_t zstdSize = pak.data.size() - zstdOffset;
+
+    Bytes index;
+    index.string("../../../Game/");
+    index.put<std::int32_t>(2);
+    writePubgMobileEntry(index, xorOffset, stored.size(), xorContent.size(), 0, {}, 0, true, 16, 0);
+    writePubgMobileEntry(index, zstdOffset, zstdSize, plain.size(), 6, blocks, 4, false, 17, 0x01000005);
+    index.put<std::int64_t>(1);
+    index.string("/");
+    index.put<std::int64_t>(2);
+    index.string("xor.txt");
+    index.put<std::int32_t>(-1);
+    index.string("zstd.txt");
+    index.put<std::int32_t>(-2);
+    std::uint64_t indexOffset = pak.data.size();
+    pak.append(index.data);
+
+    pak.put<std::uint8_t>(0x01);
+    pak.put<std::uint32_t>(0x5A6F12E1 ^ 0xA0116E7);
+    pak.put<std::int32_t>(11);
+    pak.fill(20, 0);
+    pak.put<std::uint64_t>(index.data.size() ^ 0x1FFBEE0AB84D0C43);
+    pak.put<std::uint64_t>(indexOffset ^ 0xA6D17AB4D4783A41);
+
+    auto files = readAllFiles(std::move(pak.data), EGame::GAME_PUBGMobile);
+    REQUIRE(files.size() == 2);
+    CHECK(files["Game/xor.txt"] == toBytes(xorContent));
+    CHECK(files["Game/zstd.txt"] == plain);
+}

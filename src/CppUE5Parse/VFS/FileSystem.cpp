@@ -17,6 +17,7 @@
 #include "CppUE5Parse/Core/FName.h"
 #include "CppUE5Parse/Core/Text.h"
 #include "CppUE5Parse/GameTypes/DragonSword/DragonSwordIndex.h"
+#include "CppUE5Parse/GameTypes/PUBGMobile/PUBGMobileCrypto.h"
 
 namespace ue5parse {
 
@@ -661,6 +662,11 @@ bool isPakName(std::string_view name, EGame game) {
     return endsWithIgnoreCase(name, ".pak") || (game == EGame::GAME_LordOfMysteries && endsWithIgnoreCase(name, ".upak"));
 }
 
+//! PUBG Mobile and PUBG Lite store the index key in the pak and derive the entry keys from fixed salts.
+bool isPubgMobileGame(EGame game) {
+    return game == EGame::GAME_PUBGMobile || game == EGame::GAME_PUBGLite;
+}
+
 //! Sea of Thieves pak version 4 leaves its index plain but encrypts each string in it with AES.
 bool isSeaOfThievesIndex(const FPakInfo& info) {
     return info.game == EGame::GAME_SeaOfThieves && info.version == EPakFileVersion::IndexEncryption;
@@ -697,6 +703,14 @@ Result<std::vector<std::byte>> readPakIndex(const FileSource& file, FPakInfo& in
         return std::unexpected(read.error());
     if (!info.encryptedIndex || isSeaOfThievesIndex(info))
         return bytes;
+    if (isPubgMobileGame(info.game)) {
+        PubgMobileIndexKey key{};
+        std::copy_n(info.customEncryptionData.begin(), key.size(), key.begin());
+        Result<void> decrypted = decryptPubgMobileIndex(bytes, key);
+        if (!decrypted)
+            return std::unexpected(decrypted.error());
+        return bytes;
+    }
     DecryptRequest request;
     request.data = bytes;
     request.keyGuid = info.encryptionKeyGuid;
@@ -797,6 +811,63 @@ Result<void> parseGameForPeaceIndex(ByteReader& reader, const FileSource& file, 
     }
     tree.fileNames.shrink_to_fit();
     return directories.getResult();
+}
+
+//! PUBG Mobile writes the entries, then each directory with its files; a file stores the inverted index of its entry.
+Result<void> parsePubgMobileIndex(ByteReader& reader, const FPakInfo& info, Arena& storage, DirectoryTree& tree, PakEntries& entries,
+                                  std::optional<std::uint32_t>& dictionaryEntry) {
+    std::uint32_t count = reader.readCount(8);
+    entries.entries.reserve(count);
+    for (std::uint32_t i = 0; i < count && !reader.hasFailed(); i++) {
+        Result<std::uint32_t> entry = readPakEntry(reader, info, entries);
+        if (!entry)
+            return std::unexpected(entry.error());
+    }
+    DirectoryBuilder builder(tree, storage);
+    std::uint32_t directoryCount = readGameForPeaceCount(reader, 12);
+    for (std::uint32_t i = 0; i < directoryCount && !reader.hasFailed(); i++) {
+        std::string_view directoryName = readUtf8String(reader, storage);
+        std::uint32_t directory = builder.add(directoryName);
+        if (!tree.mountPoint.empty() && tree.mountPoint.back() == '/' && directoryName.starts_with('/'))
+            directoryName.remove_prefix(1);
+        std::uint32_t fileCount = readGameForPeaceCount(reader, 8);
+        for (std::uint32_t j = 0; j < fileCount && !reader.hasFailed(); j++) {
+            std::string_view name = readUtf8String(reader, storage);
+            std::int64_t location = -static_cast<std::int64_t>(reader.read<std::int32_t>()) - 1;
+            if (reader.hasFailed())
+                break;
+            if (location < 0 || static_cast<std::uint64_t>(location) >= entries.entries.size())
+                return fail(ErrorCode::InvalidData, "parsePubgMobileIndex.location");
+            if (endsWithIgnoreCase(std::string(tree.mountPoint).append(directoryName).append(name), pubgMobileZstdDictionaryPath))
+                dictionaryEntry = static_cast<std::uint32_t>(location);
+            Result<void> added = builder.addFile(directory, name, static_cast<std::uint32_t>(location));
+            if (!added)
+                return added;
+        }
+    }
+    tree.fileNames.shrink_to_fit();
+    return reader.getResult();
+}
+
+//! The dictionary file is stored plain: its size, eight unknown bytes, the size again, then the Zstd dictionary.
+Result<std::unique_ptr<ZstdDictionaryDecompressor>> readPubgMobileZstdDictionary(const FileSource& file, const FPakEntry& entry) {
+    constexpr std::size_t headerSize = 16;
+    if (entry.uncompressedSize <= headerSize || entry.uncompressedSize > INT32_MAX)
+        return fail(ErrorCode::InvalidData, "readPubgMobileZstdDictionary.size");
+    std::vector<std::byte> wrapped(static_cast<std::size_t>(entry.uncompressedSize));
+    Result<void> read = file.read(entry.offset, wrapped);
+    if (!read)
+        return std::unexpected(read.error());
+    std::int32_t size = 0;
+    std::int32_t repeated = 0;
+    std::memcpy(&size, wrapped.data(), 4);
+    std::memcpy(&repeated, wrapped.data() + 12, 4);
+    if (size <= 0 || static_cast<std::size_t>(size) > wrapped.size() - headerSize || repeated != size)
+        return fail(ErrorCode::InvalidData, "readPubgMobileZstdDictionary.header");
+    auto dictionary = std::make_unique<ZstdDictionaryDecompressor>(std::span(wrapped).subspan(headerSize, static_cast<std::size_t>(size)));
+    if (!dictionary->hasDictionary())
+        return fail(ErrorCode::InvalidData, "readPubgMobileZstdDictionary.dictionary");
+    return dictionary;
 }
 
 Result<std::string_view> readSeaOfThievesString(ByteReader& reader, const FPakInfo& info, const Decryptor& decryptor, Arena& storage) {
@@ -910,6 +981,8 @@ Result<MountedArchive> mountPak(std::unique_ptr<FileSource>& source, MountInput&
     std::vector<const Decompressor*> decompressors(info->methodCount, nullptr);
     for (std::size_t i = 1; i < decompressors.size(); i++) {
         std::string_view method = info->getMethodName(i);
+        if (isPubgMobileGame(input.game) && method == pubgMobileZstdDictionary)
+            continue;
         //! Century: Age of Ashes names its XORed LZ4 blocks PWC.
         if (input.game == EGame::GAME_CenturyAgeofAshes && method == "PWC")
             method = "LZ4";
@@ -917,7 +990,8 @@ Result<MountedArchive> mountPak(std::unique_ptr<FileSource>& source, MountInput&
         if (decompressors[i] == nullptr)
             return fail(ErrorCode::UnknownCompression, "readArchives.method");
     }
-    if (info->encryptedIndex && (input.decryptor == nullptr || (!needsNoKey(input.game) && !input.decryptor->hasKey(info->encryptionKeyGuid))))
+    bool ownKey = isPubgMobileGame(input.game);
+    if (info->encryptedIndex && !ownKey && (input.decryptor == nullptr || (!needsNoKey(input.game) && !input.decryptor->hasKey(info->encryptionKeyGuid))))
         return fail(ErrorCode::MissingKey, "readArchives.key");
 
     Result<std::vector<std::byte>> primaryBytes = readPakIndex(file, *info, info->indexOffset, info->indexSize, input.decryptor, EncryptedPart::PakIndex);
@@ -941,11 +1015,34 @@ Result<MountedArchive> mountPak(std::unique_ptr<FileSource>& source, MountInput&
     archive.kind = ArchiveKind::Pak;
     archive.priority = getReadOrder(archive.name);
     PakEntries entries;
-    Result<void> tree = info->version < EPakFileVersion::PathHashIndex ? readLegacyTree(file, *primaryBytes, *info, input, archive, entries)
-                                                                       : readPathHashTree(file, *primaryBytes, *info, input, archive, entries);
+    std::optional<std::uint32_t> dictionaryEntry;
+    Result<void> tree;
+    if (isPubgMobileGame(input.game)) {
+        ByteReader reader{*primaryBytes};
+        bool wide = false;
+        std::span<const std::byte> mountPoint = reader.readStringBytes(wide);
+        setMountPoint(archive, mountPoint, wide, info->game);
+        tree = parsePubgMobileIndex(reader, *info, *archive.storage, archive.tree, entries, dictionaryEntry);
+    } else if (info->version < EPakFileVersion::PathHashIndex) {
+        tree = readLegacyTree(file, *primaryBytes, *info, input, archive, entries);
+    } else {
+        tree = readPathHashTree(file, *primaryBytes, *info, input, archive, entries);
+    }
     if (!tree)
         return std::unexpected(tree.error());
-    archive.pak = std::make_unique<PakFile>(*info, std::move(entries), std::move(source), std::move(decompressors), input.decryptor);
+    std::unique_ptr<Decompressor> dictionary;
+    std::size_t dictionaryMethod = isPubgMobileGame(input.game) ? info->methodCount - 1 : 0;
+    auto usesDictionary = [&](const FPakEntry& entry) { return dictionaryMethod != 0 && entry.compressionMethodIndex == dictionaryMethod; };
+    if (std::ranges::any_of(entries.entries, usesDictionary)) {
+        if (!dictionaryEntry)
+            return fail(ErrorCode::UnknownCompression, "readArchives.pubgMobileDictionary");
+        Result<std::unique_ptr<ZstdDictionaryDecompressor>> loaded = readPubgMobileZstdDictionary(file, entries.entries[*dictionaryEntry]);
+        if (!loaded)
+            return std::unexpected(loaded.error());
+        decompressors[dictionaryMethod] = loaded->get();
+        dictionary = std::move(*loaded);
+    }
+    archive.pak = std::make_unique<PakFile>(*info, std::move(entries), std::move(source), std::move(decompressors), input.decryptor, std::move(dictionary));
     return archive;
 }
 

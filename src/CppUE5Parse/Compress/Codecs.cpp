@@ -76,6 +76,25 @@ public:
     std::size_t getOutputSlack() const noexcept override { return 0; }
 };
 
+}
+
+void ZstdDictionaryFree::operator()(ZSTD_DDict* dictionary) const noexcept {
+    ZSTD_freeDDict(dictionary);
+}
+
+ZstdDictionaryDecompressor::ZstdDictionaryDecompressor(std::span<const std::byte> dictionary)
+    : dictionary(ZSTD_createDDict(dictionary.data(), dictionary.size())) {}
+
+Result<void> ZstdDictionaryDecompressor::decompress(std::span<const std::byte> input, std::span<std::byte> output) const noexcept {
+    thread_local std::unique_ptr<ZSTD_DCtx, ZstdFree> context{ZSTD_createDCtx()};
+    std::size_t size = ZSTD_decompress_usingDDict(context.get(), output.data(), output.size(), input.data(), input.size(), dictionary.get());
+    if (ZSTD_isError(size) || size != output.size())
+        return fail(ErrorCode::Decompression, "ZstdDictionary");
+    return {};
+}
+
+namespace {
+
 class Lz4Decompressor final : public Decompressor {
 public:
     Result<void> decompress(std::span<const std::byte> input, std::span<std::byte> output) const noexcept override {

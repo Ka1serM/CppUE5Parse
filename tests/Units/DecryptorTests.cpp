@@ -13,6 +13,7 @@
 
 #include "CppUE5Parse/Crypto/Decryptor.h"
 #include "CppUE5Parse/Crypto/XxHash3.h"
+#include "CppUE5Parse/GameTypes/PUBGMobile/PUBGMobileCrypto.h"
 #include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
 #include "Test.h"
 
@@ -25,6 +26,10 @@ using ue5parse::EGame;
 using ue5parse::EncryptedPart;
 using ue5parse::FGuid;
 using ue5parse::KeyRing;
+using ue5parse::Result;
+using ue5parse::decryptPubgMobile;
+using ue5parse::getPubgMobileBlockOrder;
+using ue5parse::hasPubgMobileShuffledBlocks;
 
 using Block = std::array<std::byte, 32>;
 
@@ -546,4 +551,57 @@ TEST(silverPalaceKeyComesFromArchiveName) {
     REQUIRE(decryptAs(EGame::GAME_SilverPalace, makeVectorKey(), data, EncryptedPart::PakEntry, "Paks/Some_File.pak"));
     //! CUE4Parse's SilverPalaceAes output for the archive Paks/Some_File.pak.
     CHECK(toHex(data) == "5E2BB816759F149224DDAF33C53CE6D4F15374D0E778E7290C4DC25E735AF111956F29B39DC9E75367B41E5A5FCA9D969E89755961BE429393D9AE8B96434446");
+}
+
+namespace {
+
+struct PubgMobileVector {
+    std::uint8_t method;
+    std::uint32_t keyId;
+    std::string_view expected;
+};
+
+//! Outputs of CUE4Parse's PUBGMobileSM4.Decrypt for Game/Content/Some_File.uasset and the data bytes i * 7 + 3.
+constexpr PubgMobileVector pubgMobileVectors[] = {
+    {16, 0, "E6515FC9F97772FDC2353BAD956B5EC1E611DF49698742EDC235FB2D05FB2EF1E611DF091917D21D0235FB2D350BBE616651DF090927A28D82B53B2D251B8E91"},
+    {17, 0, "87060F27CC5A01DD54E45C0D9C8D336D75F0F5B05369AFAAC31D4A18ABE46DD01C0AFC06176C54CA6BEB984E1814CA6334FBEA648F3931FF06B33502E76DD806"},
+    {17, 0x01000005, "F4C3D536A0DC696541309F566336310EA9A23D6BB3E324A0E837ED46D0E1321236C1FAA192D33540A75126F007101239F3B708275BF6E18B6111507E8D6CE6A3"},
+    {17, 0x01000036, "66FE28998DFBE37CD3EB69C434F1ADC9D5DBD79D0CDA565BD173C9A04430F216A8C0C87A1241764AECA0A044311BAD54AF837E51B460E199029F02334AB8F339"},
+    {18, 0, "E66C8C838000C98CE5DD2634A0740E6C5F190D52D6B59E29AA068BC7E7142635B48920E15C4BF7E0CBCF4AED63ED34EB315A9BD41F1AD579AFFABE3D38098B90"},
+    {31, 0, "734748E4668E19E3EBA1977B17DFBA385F37FB09EF92EF38AE98FF8FF72213477F28BEE47C4FD287FA45D96DE2C31870BBA6D64AD5951944B009F1C683DEFFD3"},
+    {45, 0, "B7EBE7AFB79568A997C25550E571E37BF598424B78743B88DAD5FA516857EA859129EB1409E28897DCD02797A53E5449BCE36C7B44CF9317D7536474B9361B67"},
+    {55, 0, "481767BA4E8CE71670E87AE04F7314D58E4CE4546DCBB97B4F8A22F098C84C0E6ABF28DFDEC7D733766457FCC0552FFBE27720F57F219B13DDCAB9CEA8520282"},
+};
+
+}
+
+TEST(pubgMobileDecryptMatchesCue4Parse) {
+    for (const PubgMobileVector& vector : pubgMobileVectors) {
+        std::array<std::byte, 64> data{};
+        for (std::size_t i = 0; i < data.size(); i++)
+            data[i] = static_cast<std::byte>(i * 7 + 3);
+        REQUIRE(decryptPubgMobile(data, "Game/Content/Some_File.uasset", vector.method, vector.keyId));
+        CHECK(toHex(data) == vector.expected);
+    }
+}
+
+TEST(pubgMobileUnknownKeysFail) {
+    std::array<std::byte, 16> data{};
+    CHECK(!decryptPubgMobile(data, "a.uasset", 56, 0));
+    CHECK(!decryptPubgMobile(data, "a.uasset", 17, 0x01000030));
+    CHECK(!decryptPubgMobile(data, "a.uasset", 19, 0));
+}
+
+TEST(pubgMobileBlockOrderMatchesCue4Parse) {
+    //! CUE4Parse's PUBGUnshuffleBlockIndex: the stored position of each logical block.
+    constexpr std::uint32_t expected[] = {10, 0, 7, 13, 2, 6, 11, 4, 12, 5, 14, 16, 8, 3, 15, 1, 9};
+    Result<std::vector<std::uint32_t>> order = getPubgMobileBlockOrder(17);
+    REQUIRE(order);
+    for (std::uint32_t logical = 0; logical < 17; logical++)
+        CHECK((*order)[expected[logical]] == logical);
+    CHECK(hasPubgMobileShuffledBlocks(17, 0x01000005));
+    CHECK(!hasPubgMobileShuffledBlocks(17, 0));
+    CHECK(hasPubgMobileShuffledBlocks(18, 0));
+    CHECK(hasPubgMobileShuffledBlocks(40, 0));
+    CHECK(!hasPubgMobileShuffledBlocks(16, 0));
 }

@@ -15,6 +15,7 @@
 #include "CppUE5Parse/GameTypes/GangstarMirageCity/GangstarMirageCityAes.h"
 #include "CppUE5Parse/GameTypes/NevernessToEverness/NevernessToEvernessIni.h"
 #include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
+#include "CppUE5Parse/GameTypes/PUBGMobile/PUBGMobileCrypto.h"
 #include "CppUE5Parse/GameTypes/SleeplessWilds/SleeplessWildsOodle.h"
 #include "CppUE5Parse/GameTypes/Snowbreak/SnowbreakLua.h"
 #include "CppUE5Parse/GameTypes/Strinova/StrinovaLua.h"
@@ -131,6 +132,8 @@ std::span<const std::size_t> getGameFooterSizes(EGame game) {
         return dreamStarFooterSizes;
     case EGame::GAME_GameForPeace:
     case EGame::GAME_DragonQuestXI:
+    case EGame::GAME_PUBGMobile:
+    case EGame::GAME_PUBGLite:
         return gameForPeaceFooterSizes;
     case EGame::GAME_BlackMythWukong:
         return blackMythWukongFooterSizes;
@@ -228,6 +231,8 @@ std::uint32_t getGamePakMagic(EGame game) {
 
 //! The engine methods before pak version 8 as CUE4Parse lists them, with LZ4 and Zstd for the games that map flags to them.
 constexpr std::string_view gameLegacyMethods[] = {"Zlib", "Gzip", "Oodle", "LZ4", "Zstd"};
+//! PUBG Mobile maps its own method numbers to these; the last one is Zstd with the dictionary from the pak.
+constexpr std::string_view pubgMobileMethods[] = {"Zlib", "Oodle", "Zstd", pubgMobileZstdDictionary};
 
 struct GameFooterFields {
     std::int32_t version = 0;
@@ -235,6 +240,7 @@ struct GameFooterFields {
     std::int64_t indexSize = 0;
     bool frozenIndex = false;
     bool fixedMethods = false;
+    bool pubgMobileMethods = false;
     std::uint32_t hottaVersion = 0;
 };
 
@@ -303,6 +309,20 @@ std::optional<FPakInfo> readGameFooter(std::span<const std::byte> footer, EGame 
         fields.indexSize = static_cast<std::int64_t>(reader.read<std::uint64_t>() ^ 0x8924b0e3298b7069);
         fields.indexOffset = static_cast<std::int64_t>(reader.read<std::uint64_t>() ^ 0xd74af37faa6b020d);
         fields.fixedMethods = true;
+        break;
+    case EGame::GAME_PUBGMobile:
+    case EGame::GAME_PUBGLite:
+        //! CUE4Parse notes that the XOR values come from ZUC-128 with the key 0x01 and the IV 0xFF in each byte.
+        info.encryptedIndex = (reader.read<std::uint8_t>() ^ 0x01) != 0;
+        if ((reader.read<std::uint32_t>() ^ 0xA0116E7) != FPakInfo::magic)
+            return std::nullopt;
+        fields.version = reader.read<std::int32_t>();
+        if (fields.version >= static_cast<std::int32_t>(EPakFileVersion::PathHashIndex))
+            fields.version = static_cast<std::int32_t>(EPakFileVersion::FNameBasedCompressionMethod);
+        reader.skip(20);
+        fields.indexSize = reader.read<std::int64_t>() ^ 0x1FFBEE0AB84D0C43;
+        fields.indexOffset = static_cast<std::int64_t>(reader.read<std::uint64_t>() ^ 0xA6D17AB4D4783A41);
+        fields.pubgMobileMethods = true;
         break;
     case EGame::GAME_ArenaBreakoutInfinite:
         info.encryptionKeyGuid = reader.read<FGuid>();
@@ -441,7 +461,10 @@ std::optional<FPakInfo> readGameFooter(std::span<const std::byte> footer, EGame 
     }
 
     info.version = static_cast<EPakFileVersion>(fields.version);
-    if (fields.fixedMethods || info.version < EPakFileVersion::FNameBasedCompressionMethod) {
+    if (fields.pubgMobileMethods) {
+        for (std::string_view method : pubgMobileMethods)
+            std::memcpy(info.methodNames[info.methodCount++], method.data(), method.size());
+    } else if (fields.fixedMethods || info.version < EPakFileVersion::FNameBasedCompressionMethod) {
         for (std::string_view method : gameLegacyMethods)
             std::memcpy(info.methodNames[info.methodCount++], method.data(), method.size());
     } else {
@@ -720,6 +743,20 @@ Result<FPakInfo> readPakInfo(const FileSource& file, EGame game, std::span<const
     }
     if (info->indexOffset + info->indexSize > size)
         return fail(ErrorCode::InvalidData, "readPakInfo.index");
+    if ((game == EGame::GAME_PUBGMobile || game == EGame::GAME_PUBGLite) && info->encryptedIndex) {
+        std::size_t blocksEnd = game == EGame::GAME_PUBGLite ? pubgLiteKeyBlocksEnd : pubgMobileKeyBlocksEnd;
+        if (size < blocksEnd + pubgMobileKeyBlocksSize)
+            return fail(ErrorCode::InvalidData, "readPakInfo.pubgMobileKey");
+        std::array<std::byte, pubgMobileKeyBlocksSize> blocks{};
+        Result<void> readBlocks = file.read(size - blocksEnd - blocks.size(), blocks);
+        if (!readBlocks)
+            return std::unexpected(readBlocks.error());
+        Result<PubgMobileIndexKey> key = derivePubgMobileIndexKey(blocks, game == EGame::GAME_PUBGLite);
+        if (!key)
+            return std::unexpected(key.error());
+        std::ranges::copy(*key, info->customEncryptionData.begin());
+        info->customEncryptionDataSize = static_cast<std::uint32_t>(key->size());
+    }
     //! Sea of Thieves pak version 4 encrypts only the strings in its index.
     bool sizedIndex = info->encryptionMethod != EncryptionMethod::AesCtr && !hasSeaOfThievesFlagsPadding(*info);
     if (info->encryptedIndex && sizedIndex && info->indexSize % aesBlock != 0)
@@ -747,6 +784,8 @@ std::uint64_t FPakEntry::getHeaderSize(const FPakInfo& info) const {
             size += 4 + std::uint64_t(blockCount) * sizeof(FPakCompressedBlock);
         return size + 4;
     }
+    if (info.game == EGame::GAME_PUBGMobile || info.game == EGame::GAME_PUBGLite)
+        return 0;
     if (info.game == EGame::GAME_GameForPeace)
         return 20 + 8 + 8 + 4 + 8 + 21 + (compressionMethodIndex != 0 ? 4 + std::uint64_t(blockCount) * sizeof(FPakCompressedBlock) : 0) + 4 + 1;
     std::uint64_t size = info.byteMethodIndex ? entryHeaderSize - 3 : entryHeaderSize;
@@ -874,7 +913,38 @@ Result<std::uint32_t> readGearsOfWar4PakEntry(ByteReader& reader, const FPakInfo
     return static_cast<std::uint32_t>(out.entries.size() - 1);
 }
 
+//! PUBG Mobile writes its own method numbers; Zstd with the dictionary is only in PUBG Mobile.
+std::uint32_t getPubgMobileMethod(std::uint32_t stored, EGame game) {
+    switch (stored) {
+    case 0:
+        return 0;
+    case 1:
+        return 1;
+    case 7:
+        return 2;
+    case 6:
+        return 3;
+    case pubgMobileZstdDictionaryMethod:
+        return game == EGame::GAME_PUBGMobile ? 4 : FPakInfo::maxMethods + 1;
+    default:
+        return FPakInfo::maxMethods + 1;
+    }
+}
+
+//! Entries with salted or dynamic keys store their blocks shuffled; this puts them back in logical order.
+Result<void> unshufflePubgMobileBlocks(std::span<FPakCompressedBlock> blocks) {
+    Result<std::vector<std::uint32_t>> order = getPubgMobileBlockOrder(static_cast<std::uint32_t>(blocks.size()));
+    if (!order)
+        return std::unexpected(order.error());
+    std::vector<FPakCompressedBlock> stored(blocks.begin(), blocks.end());
+    for (std::size_t i = 0; i < stored.size(); i++)
+        blocks[(*order)[i]] = stored[i];
+    return {};
+}
+
+//! Game for Peace, PUBG Mobile and PUBG Lite use one entry layout; PUBG Mobile adds the encryption method and the key id.
 Result<std::uint32_t> readGameForPeacePakEntry(ByteReader& reader, const FPakInfo& info, PakEntries& out) {
+    bool pubg = info.game == EGame::GAME_PUBGMobile || info.game == EGame::GAME_PUBGLite;
     FPakEntry entry;
     reader.skip(20);
     entry.offset = reader.read<std::uint64_t>();
@@ -884,6 +954,8 @@ Result<std::uint32_t> readGameForPeacePakEntry(ByteReader& reader, const FPakInf
     reader.skip(21);
     if (reader.hasFailed())
         return std::unexpected(reader.getError());
+    if (pubg)
+        method = getPubgMobileMethod(method, info.game);
     if (method >= info.methodCount)
         return fail(ErrorCode::UnknownCompression, "readPakEntry.method");
     entry.compressionMethodIndex = static_cast<std::uint8_t>(method);
@@ -897,9 +969,23 @@ Result<std::uint32_t> readGameForPeacePakEntry(ByteReader& reader, const FPakInf
     entry.compressionBlockSize = reader.read<std::uint32_t>();
     entry.encrypted = (reader.read<std::uint8_t>() & flagEncrypted) != 0;
     entry.firstBlock = static_cast<std::uint32_t>(firstBlock);
+    if (info.game == EGame::GAME_PUBGMobile) {
+        std::int32_t encryptionMethod = reader.read<std::int32_t>();
+        entry.customKey = reader.read<std::uint32_t>();
+        entry.customData = encryptionMethod >= 0 && encryptionMethod <= 255 ? static_cast<std::uint8_t>(encryptionMethod) : 0;
+    }
+    if (info.game == EGame::GAME_PUBGLite && entry.encrypted)
+        entry.customData = pubgMobileLiteSaltSm4;
     if (reader.hasFailed() || !hasValidBlocks(entry)) {
         out.blocks.resize(firstBlock);
         return reader.hasFailed() ? std::unexpected(reader.getError()) : fail(ErrorCode::InvalidData, "readPakEntry.blocks");
+    }
+    if (pubg && hasPubgMobileShuffledBlocks(entry.customData, entry.customKey)) {
+        Result<void> unshuffled = unshufflePubgMobileBlocks(std::span(out.blocks).subspan(firstBlock));
+        if (!unshuffled) {
+            out.blocks.resize(firstBlock);
+            return std::unexpected(unshuffled.error());
+        }
     }
     out.entries.push_back(entry);
     return static_cast<std::uint32_t>(out.entries.size() - 1);
@@ -908,7 +994,7 @@ Result<std::uint32_t> readGameForPeacePakEntry(ByteReader& reader, const FPakInf
 Result<std::uint32_t> readPakEntry(ByteReader& reader, const FPakInfo& info, PakEntries& out) {
     if (info.game == EGame::GAME_GearsOfWar4)
         return readGearsOfWar4PakEntry(reader, info, out);
-    if (info.game == EGame::GAME_GameForPeace)
+    if (info.game == EGame::GAME_GameForPeace || info.game == EGame::GAME_PUBGMobile || info.game == EGame::GAME_PUBGLite)
         return readGameForPeacePakEntry(reader, info, out);
     FPakEntry entry;
     entry.offset = reader.read<std::uint64_t>();
@@ -1136,8 +1222,9 @@ Result<PakPrimaryIndex> parsePakPrimaryIndex(std::span<const std::byte> index, c
 }
 
 PakFile::PakFile(FPakInfo info, PakEntries entries, std::unique_ptr<FileSource> file, std::vector<const Decompressor*> decompressors,
-                 const Decryptor* decryptor)
-    : info(info), entries(std::move(entries)), file(std::move(file)), decompressors(std::move(decompressors)), decryptor(decryptor) {
+                 const Decryptor* decryptor, std::unique_ptr<Decompressor> ownDecompressor)
+    : info(info), entries(std::move(entries)), file(std::move(file)), decompressors(std::move(decompressors)), decryptor(decryptor),
+      ownDecompressor(std::move(ownDecompressor)) {
     UE5PARSE_CHECK(this->decompressors.size() == this->info.methodCount);
 }
 
@@ -1151,6 +1238,11 @@ constexpr std::uint64_t rocoKingdomWorldChunk = 0x1000;
 
 //! Dragon Quest XI XORs compressed blocks with an eight-byte key and stored files with 0xFF.
 constexpr std::uint8_t dragonQuestXIKey[] = {0x21, 0x52, 0x05, 0x21, 0x41, 0x10, 0x35, 0x01};
+
+//! PUBG Mobile and PUBG Lite derive every entry key from fixed salts, so they need no user key.
+bool isPubgMobile(EGame game) {
+    return game == EGame::GAME_PUBGMobile || game == EGame::GAME_PUBGLite;
+}
 
 bool hasBlockTransform(EGame game) {
     return game == EGame::GAME_DragonQuestXI;
@@ -1172,6 +1264,8 @@ void transformStored(EGame game, std::span<std::byte> data) {
 
 Result<void> PakFile::decrypt(const FPakEntry& entry, std::uint64_t position, std::span<std::byte> raw, std::uint64_t streamStart, std::string_view fileName,
                              bool chunked) const {
+    if (isPubgMobile(info.game))
+        return decryptPubgMobile(raw, fileName, entry.customData, entry.customKey);
     if (decryptor == nullptr)
         return fail(ErrorCode::MissingKey, "PakFile.decryptor", position);
     DecryptRequest request;
@@ -1243,7 +1337,7 @@ public:
         const FPakCompressedBlock& stored = blocks[index];
         if (stored.end < stored.start)
             return fail(ErrorCode::InvalidData, "PakFile.read.block", stored.start);
-        if (entry.encrypted && pak.decryptor == nullptr)
+        if (entry.encrypted && pak.decryptor == nullptr && !isPubgMobile(pak.info.game))
             return fail(ErrorCode::MissingKey, "PakFile.decryptor", stored.start);
         StoredBlock block;
         block.file = pak.file.get();
@@ -1483,6 +1577,9 @@ Result<void> PakFile::readStored(std::size_t entryIndex, std::uint64_t offset, s
         bool chunked = info.game == EGame::GAME_RocoKingdomWorld;
         std::uint64_t unit = chunked ? rocoKingdomWorldChunk : aesBlock;
         std::uint64_t first = offset / unit * unit;
+        //! The chained XOR of PUBG Mobile depends on all bytes before, so it decrypts from the start of the file.
+        if (isPubgMobile(info.game) && entry.customData == pubgMobileChainedXor)
+            first = 0;
         std::uint64_t end = std::min(alignUp(offset + output.size(), unit), alignUp(entry.uncompressedSize, aesBlock));
         std::vector<std::byte>& raw = threadBuffer(0);
         if (raw.size() < end - first)

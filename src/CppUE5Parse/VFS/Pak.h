@@ -59,7 +59,8 @@ struct FPakInfo {
     std::uint32_t footerSize = 0;
     //! Tower of Fantasy pak version 3 drops None from the method list, so its entries count methods from one.
     std::uint32_t methodIndexBase = 0;
-    std::array<std::byte, 28> customEncryptionData{};
+    //! Dead by Daylight's index mask, Delta Force's data mask, Roco Kingdom World's index strategy, or PUBG Mobile's index key and IV.
+    std::array<std::byte, 48> customEncryptionData{};
     std::uint32_t customEncryptionDataSize = 0;
     //! UE6 pak versions 14 and 15 store the chunk index, the encryption method and the IVs of the indexes in the footer.
     std::int32_t pakchunkIndex = -1;
@@ -93,6 +94,8 @@ struct FPakEntry {
     std::uint8_t customData = 0;
     //! Marvel Rivals, Wuthering Waves, Operation Apocalypse and Minds Eye encrypt only the first bytes of the stored data.
     std::uint32_t encryptedLimit = UINT32_MAX;
+    //! PUBG Mobile: the key id of the entry; its encryption method is in customData.
+    std::uint32_t customKey = 0;
 
     std::uint64_t getHeaderSize(const FPakInfo& info) const;
 };
@@ -128,7 +131,9 @@ std::size_t getPakMountPointOffset(const FPakInfo& info);
 
 class PakFile {
 public:
-    PakFile(FPakInfo info, PakEntries entries, std::unique_ptr<FileSource> file, std::vector<const Decompressor*> decompressors, const Decryptor* decryptor);
+    //! The pak owns a decompressor that it builds from its own files, such as the Zstd dictionary of PUBG Mobile.
+    PakFile(FPakInfo info, PakEntries entries, std::unique_ptr<FileSource> file, std::vector<const Decompressor*> decompressors, const Decryptor* decryptor,
+            std::unique_ptr<Decompressor> ownDecompressor = nullptr);
     PakFile(PakFile&&) noexcept = default;
     ~PakFile();
 
@@ -161,6 +166,7 @@ private:
     std::unique_ptr<FileSource> file;
     std::vector<const Decompressor*> decompressors;
     const Decryptor* decryptor;
+    std::unique_ptr<Decompressor> ownDecompressor;
 };
 
 }
