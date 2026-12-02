@@ -35,6 +35,7 @@
 #include "GameTypes/FinalFantasy7Rebirth/MemoryMappedAsset.h"
 #include "GameTypes/Lego2KDrive/LegoPartGeometry.h"
 #include "GameTypes/MortalKombat1/MK1Structs.h"
+#include "GameTypes/Nascar/IRMesh.h"
 #include "GameTypes/OctopathTraveler/BinaryAsset.h"
 #include "GameTypes/OuterWorlds2/PropertyDataWithObjects.h"
 #include "GameTypes/Psychonauts2/P2Attribute.h"
@@ -592,6 +593,31 @@ TEST(gearsofWarEDayNamedParamReadsKeyAndValue) {
     CHECK(Param.ParamName == rt::FName("Param"));
     CHECK(Param.Key == rt::FName("Key"));
     CHECK(Param.Value == 2.5f);
+}
+
+TEST(nascarMeshBufferFlipsTangentSignBits) {
+    std::vector<std::byte> bytes;
+    appendWords(bytes, {2, 0, 1, 0, std::bit_cast<std::uint32_t>(1.0f)});
+    appendWords(bytes, {1, 2});
+    bytes.insert(bytes.end(), {std::byte{1}, std::byte{2}});
+    appendWords(bytes, {1, 2});
+    bytes.insert(bytes.end(), {std::byte{0x00}, std::byte{0xff}});
+    appendWords(bytes, {1, 0, 2, 1, 1});
+    bytes.push_back(std::byte{7});
+    StringNameArchive Ar(bytes);
+    rt::FIRMeshBuffer Buffer;
+    Buffer.Serialize(Ar);
+    CHECK(!Ar.IsError());
+    CHECK(Ar.AtEnd());
+    CHECK(Buffer.NumCoords == 2);
+    CHECK(Buffer.bIsSkeletalMesh);
+    CHECK(Buffer.GetPositionStride() == 20);
+    REQUIRE(Buffer.TangentData.Num() == 2);
+    CHECK(Buffer.TangentData[0] == 0x80);
+    CHECK(Buffer.TangentData[1] == 0x7f);
+    CHECK(Buffer.IndexStride == 2);
+    REQUIRE(Buffer.IndexData.Num() == 1);
+    CHECK(Buffer.IndexData[0] == 7);
 }
 
 TEST(aceCombat8DescriptionsNest) {
