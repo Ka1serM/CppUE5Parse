@@ -23,7 +23,7 @@ public:
     const FRealCurve* FindCurve(FName RowName) const;
     TArray<FName> GetRowNames() const;
 
-private:
+protected:
     TMap<FName, std::unique_ptr<FRealCurve>> RowMap;
     ECurveTableMode CurveTableMode = ECurveTableMode::Empty;
 };
