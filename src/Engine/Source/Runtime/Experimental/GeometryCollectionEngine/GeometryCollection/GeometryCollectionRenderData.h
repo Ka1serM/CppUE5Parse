@@ -57,7 +57,7 @@ struct FGeometryCollectionMeshDescription {
 
 class FGeometryCollectionRenderData {
 public:
-    void Serialize(FArchive& Ar);
+    void Serialize(FArchive& Ar, bool bStripRenderDataOnCook, bool bNanite);
 
     bool HasMeshData() const { return bHasMeshData; }
     bool HasNaniteData() const { return bHasNaniteData; }
@@ -72,6 +72,8 @@ private:
     FGeometryCollectionMeshResources MeshResource;
     FGeometryCollectionMeshDescription MeshDescription;
     FNaniteResources NaniteResources;
+
+    void SerializeMarvelRivals(FArchive& Ar, bool bNanite);
     FBoxSphereBounds PreSkinnedBounds;
 };
 
