@@ -168,27 +168,65 @@ bool SerializeGamePositions(FArchive& Ar, uint32& Stride, uint32& NumVertices, T
     }
 }
 
-bool SerializeGameStridePositions(FArchive& Ar, uint32 Stride, TArray<FVector3f>& OutPositions) {
+void ReadScaledPositions(FArchive& Ar, uint32 Stride, const FVector3f& Origin, const FVector3f& Extent, TArray<FVector3f>& OutPositions) {
+    if (Stride == 12) {
+        ReadFullPositions(Ar, OutPositions);
+        return;
+    }
+    if (Stride != 8) {
+        Ar.SetError(ErrorCode::InvalidData, "FPositionVertexBuffer.Stride");
+        return;
+    }
+    ReadPositions(Ar, 8, OutPositions, [&](FArchive& InAr) {
+        const FVector3f Packed = ReadSignedShortPosition(InAr);
+        return FVector3f(Packed.X * Extent.X + Origin.X, Packed.Y * Extent.Y + Origin.Y, Packed.Z * Extent.Z + Origin.Z);
+    });
+}
+
+bool SerializeGameStridePositions(FArchive& Ar, uint32 Stride, uint32 NumVertices, TArray<FVector3f>& OutPositions) {
     switch (Ar.GetGame()) {
-    case EGame::GAME_Valorant_PRE_11_2: {
+    case EGame::GAME_Valorant_PRE_11_2:
+    case EGame::GAME_NeedForSpeedMobile: {
         bool bUseFullPrecisionPositions = false;
         Ar << bUseFullPrecisionPositions;
-        const FVector3f Origin = ReadFloatPosition(Ar);
-        const FVector3f Extent = ReadFloatPosition(Ar);
-        Ar.SkipBytes(4);
+        FBoxSphereBounds Bounds;
+        Ar << Bounds;
         if (bUseFullPrecisionPositions)
             return false;
-        ReadPositions(Ar, 8, OutPositions, [&](FArchive& InAr) {
-            const FVector3f Packed = ReadSignedShortPosition(InAr);
-            return FVector3f(Packed.X * Extent.X + Origin.X, Packed.Y * Extent.Y + Origin.Y, Packed.Z * Extent.Z + Origin.Z);
-        });
+        ReadScaledPositions(Ar, Stride, FVector3f(Bounds.Origin), FVector3f(Bounds.BoxExtent), OutPositions);
         return true;
     }
+    case EGame::GAME_ArenaBreakoutInfinite:
+    case EGame::GAME_ArenaBreakoutMobile: {
+        if (Stride != 8)
+            return false;
+        FBoxSphereBounds Bounds;
+        Ar << Bounds;
+        ReadScaledPositions(Ar, Stride, FVector3f(Bounds.Origin), FVector3f(Bounds.BoxExtent), OutPositions);
+        return true;
+    }
+    case EGame::GAME_MonsterHunterOutlanders: {
+        Ar.SkipBytes(4);
+        const FVector3f Origin = ReadFloatPosition(Ar);
+        const FVector3f Extent = ReadFloatPosition(Ar);
+        ReadScaledPositions(Ar, Stride, Origin, Extent, OutPositions);
+        return true;
+    }
+    case EGame::GAME_TamasShadowveil:
+        Ar.SkipBytes(4);
+        return false;
+    case EGame::GAME_Splitgate2:
+    case EGame::GAME_Empulse:
+        Ar.SkipBytes(1);
+        [[fallthrough]];
     case EGame::GAME_Gothic1Remake:
+    case EGame::GAME_DestroyAllHumans2Reprobed:
         if (Stride != 8)
             return false;
         ReadPositions(Ar, 8, OutPositions, ReadScaledHalfPosition);
         return true;
+    case EGame::GAME_GearsofWarEDay:
+        return NumVertices == 0;
     case EGame::GAME_DaysGone:
         if (Stride == 4)
             ReadPositions(Ar, 4, OutPositions, ReadPacked32Position);
@@ -225,10 +263,14 @@ bool SerializeGameStridePositions(FArchive& Ar, uint32 Stride, TArray<FVector3f>
 }
 
 void FPositionVertexBuffer::Serialize(FArchive& Ar) {
+    if (Ar.GetGame() == EGame::GAME_GangstarMirageCity) {
+        SerializeGangstar(Ar);
+        return;
+    }
     if (SerializeGamePositions(Ar, Stride, NumVertices, VertexData))
         return;
     Ar << Stride << NumVertices;
-    if (SerializeGameStridePositions(Ar, Stride, VertexData))
+    if (SerializeGameStridePositions(Ar, Stride, NumVertices, VertexData))
         return;
     if (Ar.GetGame() == EGame::GAME_WorldofJadeDynasty) {
         Stride ^= 0xDBB1054F;
@@ -476,6 +518,73 @@ void FStaticMeshVertexBuffer::Serialize(FArchive& Ar) {
     }
     if (Game == EGame::GAME_TorchlightInfinite)
         SkipBulkSerializedArray(Ar);
+}
+
+void FPositionVertexBuffer::SerializeGangstar(FArchive& Ar) {
+    Ar << Stride << NumVertices;
+    const int64 Start = Ar.Tell();
+    uint32 ElementSize = 0;
+    Ar << ElementSize;
+    Ar.Seek(Start);
+    if (ElementSize != Stride) {
+        uint8 Unknown = 0;
+        uint8 bCompressed = 0;
+        Ar << Unknown << bCompressed;
+        if (bCompressed != 0) {
+            Ar.SkipBytes(12);
+            Ar << ComponentBits[0] << ComponentBits[1] << ComponentBits[2] << ComponentMin[0] << ComponentMin[1] << ComponentMin[2];
+            int32 Count = 0;
+            if (!ReadBulkHeader(Ar, 8, Count))
+                return;
+            SerializeRaw(Ar, PagedPositions, Count * 4);
+            VertexData.SetNum(Count);
+        } else {
+            FBox Box;
+            Ar << Box;
+            ReadFullPositions(Ar, VertexData);
+        }
+    } else {
+        ReadFullPositions(Ar, VertexData);
+    }
+    if (!Ar.IsError() && static_cast<uint32>(VertexData.Num()) != NumVertices)
+        Ar.SetError(ErrorCode::InvalidData, "FPositionVertexBuffer.Gangstar");
+}
+
+namespace {
+
+int32 GetGangstarPageCount(double Maximum, float Scale, int32 Minimum) {
+    constexpr int64 LaneRange = 65536;
+    const auto QuantizedMaximum = static_cast<int64>(std::ceil(static_cast<float>(Maximum) / Scale));
+    const int64 RequiredPages = std::max<int64>(1, (QuantizedMaximum - Minimum + LaneRange) / LaneRange);
+    int32 PageCount = 1;
+    while (PageCount < RequiredPages)
+        PageCount <<= 1;
+    return PageCount;
+}
+
+}
+
+void FPositionVertexBuffer::ApplyBounds(const FBoxSphereBounds& Bounds) {
+    if (PagedPositions.Num() == 0)
+        return;
+    constexpr int32 LaneRange = 65536;
+    const float ScaleX = std::exp2(static_cast<float>(-ComponentBits[0]));
+    const float ScaleY = std::exp2(static_cast<float>(-ComponentBits[1]));
+    const float ScaleZ = std::exp2(static_cast<float>(-ComponentBits[2]));
+    const int32 RadixX = GetGangstarPageCount(Bounds.Origin.X + Bounds.BoxExtent.X, ScaleX, ComponentMin[0]);
+    const int32 RadixY = GetGangstarPageCount(Bounds.Origin.Y + Bounds.BoxExtent.Y, ScaleY, ComponentMin[1]);
+    for (int32 i = 0; i < VertexData.Num(); i++) {
+        const uint16* Packed = &PagedPositions[i * 4];
+        int32 PageIndex = Packed[3];
+        const int32 PageX = PageIndex % RadixX;
+        PageIndex /= RadixX;
+        const int32 PageY = PageIndex % RadixY;
+        const int32 PageZ = PageIndex / RadixY;
+        VertexData[i] = FVector3f(static_cast<float>(Packed[0] + PageX * LaneRange + ComponentMin[0]) * ScaleX,
+            static_cast<float>(Packed[1] + PageY * LaneRange + ComponentMin[1]) * ScaleY,
+            static_cast<float>(Packed[2] + PageZ * LaneRange + ComponentMin[2]) * ScaleZ);
+    }
+    PagedPositions.Empty();
 }
 
 void FPositionVertexBuffer::Init(TArray<FVector3f>&& InVertexData) {

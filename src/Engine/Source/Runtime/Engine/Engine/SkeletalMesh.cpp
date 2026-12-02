@@ -150,6 +150,8 @@ void USkeletalMesh::Serialize(FArchive& Ar) {
             RenderData->Serialize(Ar, bHasVertexColors, GetLoadedBytePropertyValue(Ar, this, FName("NumVertexColorChannels")));
         if (Ar.IsError())
             return;
+        for (FSkeletalMeshLODRenderData& LOD : RenderData->LODRenderData)
+            LOD.StaticVertexBuffers.PositionVertexBuffer.ApplyBounds(ImportedBounds);
         if (Ar.GetGame() == EGame::GAME_RocoKingdomWorld)
             ScaleRocoKingdomWorldPositions();
     }

@@ -982,6 +982,8 @@ void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
     if (Game == EGame::GAME_ArenaBreakoutInfinite)
         SkipArenaBreakoutInfiniteData(Ar, LODResources.Num());
     Ar << Bounds;
+    for (FStaticMeshLODResources& LOD : LODResources)
+        LOD.VertexBuffers.PositionVertexBuffer.ApplyBounds(Bounds);
     if (Game == EGame::GAME_RocoKingdomWorld)
         ScaleRocoKingdomWorldPositions(LODResources, Bounds);
     //! UE 4.15 does not write bLODsShareStaticLighting.
