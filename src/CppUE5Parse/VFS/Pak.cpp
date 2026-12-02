@@ -335,7 +335,7 @@ std::optional<FPakInfo> readGameFooter(std::span<const std::byte> footer, EGame 
             fields.indexOffset ^= 0x1C1D1E1F;
         if (game == EGame::GAME_KartRiderDrift)
             fields.indexOffset ^= 0x3009EB;
-        if (game == EGame::GAME_NevernessToEverness || game == EGame::GAME_NevernessToEverness_CBT2)
+        if (game == EGame::GAME_NevernessToEverness)
             fields.indexOffset -= 1;
         fields.indexSize = reader.read<std::int64_t>();
         reader.skip(20);

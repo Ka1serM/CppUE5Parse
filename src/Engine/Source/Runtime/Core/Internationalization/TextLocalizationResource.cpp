@@ -64,7 +64,7 @@ bool ReadNevernessToEvernessStrings(FArchive& Ar, TArray<FLocalizedString>& Stri
 
 bool ReadLocalizedStrings(FArchive& Ar, const FString& LocResID, ELocResVersion Version, TArray<FLocalizedString>& Strings) {
     const EGame Game = Ar.GetGame();
-    const bool bNevernessToEverness = Game == EGame::GAME_NevernessToEverness || Game == EGame::GAME_NevernessToEverness_CBT2;
+    const bool bNevernessToEverness = Game == EGame::GAME_NevernessToEverness;
     if (bNevernessToEverness && IsLocalizationPath(LocResID, "HT/Content/Localization/", false))
         return ReadNevernessToEvernessStrings(Ar, Strings);
     const int64 Offset = Ar.Read<int64>();

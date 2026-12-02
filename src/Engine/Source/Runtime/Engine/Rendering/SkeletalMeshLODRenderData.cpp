@@ -846,11 +846,10 @@ void FSkeletalMeshLODRenderData::Serialize(FArchive& Ar, bool bHasVertexColors, 
     }
     SerializeCooked(Ar, bHasVertexColors);
     switch (Ar.GetGame()) {
-    case EGame::GAME_ReadyOrNot:
+    case EGame::GAME_UE4_26_Plus:
     case EGame::GAME_HellLetLoose:
     case EGame::GAME_DarkPicturesAnthologyManofMedan:
     case EGame::GAME_DarkPicturesAnthologyTheDevilinMe:
-    case EGame::GAME_AliensFireteamElite:
         Ar.SkipBytes(4);
         return;
     case EGame::GAME_DarkPicturesAnthologyLittleHope:

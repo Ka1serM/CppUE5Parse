@@ -47,7 +47,10 @@ TEST(parseGameNamesAndVersions) {
     CHECK(parseGame("GAME_UE5_9") == EGame::GAME_UE5_9);
     CHECK(parseGame("GAME_BlackMythWukong") == EGame::GAME_BlackMythWukong);
     CHECK(parseGame("GAME_Unknown") == std::nullopt);
-    CHECK(parseGame("4.28") == std::nullopt);
+    CHECK(parseGame("4.28") == EGame::GAME_UE4_28);
+    CHECK(parseGame("4.29") == std::nullopt);
+    CHECK(parseGame("GAME_TheFinals") == EGame::GAME_TheFinals && EGame::GAME_TheFinals > EGame::GAME_UE5_7);
+    CHECK(parseGame("GAME_RocketLeague") == EGame::GAME_RocketLeague);
     CHECK(parseGame("3.5") == std::nullopt);
     CHECK(parseGame("5.") == std::nullopt);
     CHECK(parseGame("5") == std::nullopt);
