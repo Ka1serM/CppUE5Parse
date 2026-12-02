@@ -18,6 +18,7 @@
 #include "CppUE5Parse/Core/Text.h"
 #include "CppUE5Parse/GameTypes/DragonSword/DragonSwordIndex.h"
 #include "CppUE5Parse/GameTypes/PUBGMobile/PUBGMobileCrypto.h"
+#include "CppUE5Parse/GameTypes/Theia/TheiaSource.h"
 #include "CppUE5Parse/GameTypes/ValorantSource/ValorantSourceCrypto.h"
 
 namespace ue5parse {
@@ -1057,6 +1058,31 @@ Result<MountedArchive> mountPak(std::unique_ptr<FileSource>& source, MountInput&
 
 }
 
+namespace {
+
+//! Replaces each source that has a .meta file next to it with one that decrypts it.
+template <class AddProblem>
+void decryptTheiaSources(std::vector<std::unique_ptr<FileSource>>& sources, const SourceIndex& index, EGame game, AddProblem& addProblem) {
+    std::string metaName;
+    for (std::unique_ptr<FileSource>& source : sources) {
+        if (source == nullptr || endsWithIgnoreCase(source->getName(), ".meta"))
+            continue;
+        metaName.assign(source->getName()).append(".meta");
+        std::optional<std::size_t> meta = index.find(metaName);
+        if (!meta || sources[*meta] == nullptr)
+            continue;
+        std::string name(source->getName());
+        Result<std::unique_ptr<FileSource>> decrypted = openTheiaSource(std::move(source), *sources[*meta], game);
+        if (!decrypted) {
+            addProblem(name, decrypted.error());
+            continue;
+        }
+        source = std::move(*decrypted);
+    }
+}
+
+}
+
 Result<ArchiveSet> readArchives(std::vector<std::unique_ptr<FileSource>> sources, std::unique_ptr<Decryptor> decryptor, std::unique_ptr<Codecs> codecs,
                                 EGame game, std::stop_token stop) {
     ArchiveSet set;
@@ -1078,6 +1104,10 @@ Result<ArchiveSet> readArchives(std::vector<std::unique_ptr<FileSource>> sources
         index.add(name, i);
         if (endsWithIgnoreCase(name, ".utoc") || isPakName(name, game))
             roots.push_back(i);
+    }
+    if (hasTheiaEncryption(game)) {
+        decryptTheiaSources(sources, index, game, addProblem);
+        std::erase_if(roots, [&](std::size_t root) { return sources[root] == nullptr; });
     }
 
     std::vector<std::unique_ptr<FileSource>> rootFiles(roots.size());

@@ -32,7 +32,7 @@ void mix(Block& state, std::size_t a, std::size_t b, std::size_t c, std::size_t 
     state[b] = std::rotr(state[b] ^ state[c], 7);
 }
 
-Words compress(const Words& chaining, Block message, std::uint64_t counter, std::uint32_t length, std::uint32_t flags) {
+Block compressFull(std::span<const std::uint32_t, 8> chaining, Block message, std::uint64_t counter, std::uint32_t length, std::uint32_t flags) {
     Block state = {chaining[0],
                    chaining[1],
                    chaining[2],
@@ -63,9 +63,18 @@ Words compress(const Words& chaining, Block message, std::uint64_t counter, std:
             permuted[i] = message[permutation[i]];
         message = permuted;
     }
-    Words output{};
-    for (std::size_t i = 0; i < 8; i++)
+    Block output{};
+    for (std::size_t i = 0; i < 8; i++) {
         output[i] = state[i] ^ state[i + 8];
+        output[i + 8] = state[i + 8] ^ chaining[i];
+    }
+    return output;
+}
+
+Words compress(const Words& chaining, const Block& message, std::uint64_t counter, std::uint32_t length, std::uint32_t flags) {
+    Block full = compressFull(chaining, message, counter, length, flags);
+    Words output{};
+    std::copy_n(full.begin(), output.size(), output.begin());
     return output;
 }
 
@@ -97,6 +106,13 @@ Words hashChunk(std::span<const std::byte> chunk, std::uint64_t counter, std::ui
     return chaining;
 }
 
+}
+
+std::array<std::uint32_t, 16> compressBlake3(std::span<const std::uint32_t, 8> chaining, std::span<const std::uint32_t, 16> block, std::uint64_t counter,
+                                             std::uint32_t length, std::uint32_t flags) {
+    Block message{};
+    std::ranges::copy(block, message.begin());
+    return compressFull(chaining, message, counter, length, flags);
 }
 
 std::array<std::uint8_t, 32> hashBlake3(std::span<const std::byte> input) {

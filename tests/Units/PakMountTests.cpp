@@ -16,6 +16,7 @@
 #include "CppUE5Parse/GameTypes/NevernessToEverness/NevernessToEvernessIni.h"
 #include "CppUE5Parse/GameTypes/Snowbreak/SnowbreakLua.h"
 #include "CppUE5Parse/GameTypes/Strinova/StrinovaLua.h"
+#include "CppUE5Parse/GameTypes/Theia/TheiaSource.h"
 #include "CppUE5Parse/GameTypes/ValorantSource/ValorantSourceCrypto.h"
 #include "CppUE5Parse/IO/FileSource.h"
 #include "CppUE5Parse/VFS/FileSystem.h"
@@ -726,4 +727,46 @@ TEST(arenaBreakoutFootersFindTheIndex) {
     CHECK(mobileInfo->indexOffset == 40);
     CHECK(mobileInfo->indexSize == 30);
     CHECK(mobileInfo->footerSize == 205);
+}
+
+TEST(theiaSourceMatchesCue4Parse) {
+    //! The meta file is 640 bytes of i * 7 + 3 with the magic and the file size written over them.
+    constexpr std::uint64_t fileSize = 0x10000 + 200;
+    std::vector<std::byte> meta(512 + 2 * 64);
+    for (std::size_t i = 0; i < meta.size(); i++)
+        meta[i] = static_cast<std::byte>(i * 7 + 3);
+    std::memcpy(meta.data(), "metadat0", 8);
+    std::memcpy(meta.data() + 80, &fileSize, sizeof(fileSize));
+    struct Vector {
+        EGame game;
+        std::uint64_t offset;
+        std::string_view expected;
+    };
+    constexpr Vector vectors[] = {
+        {EGame::GAME_ArcRaiders, 5, "E49FDC672A5239ED8E2AAEDE388BBB8402F2D8ED477F0E26617AEEF8A4C10846B315550A4CCF5545E976B7C4502CF39A70A3A6E52CB808C758B495904A32221EB50E6312622C"},
+        {EGame::GAME_ArcRaiders, 0xFFD8, "1D094CAD1C7AAFD51D5EBC3FDFA632E1F5A0FC03F80177CE51DDFA7B100BA3DE7EED5668207F16C65B7C3A1A5B8BC4F51879E937F15CE2D302F8866A0EB85BEA5E9A172F0D9E4F9920EE6914F5020FA11022F18DAE326FFAC999C534DC387D35B00E56AC"},
+        {EGame::GAME_MARVELTokonFightingSouls, 5, "E2390CC9F21487E9348C55A3531C63EC40B929308741496BA14C6233967A433F95577F279EE35145CD4C24FABE1D680CF17ECEB0D276D17B132706FA8F0DE05892FB95F916DC"},
+        {EGame::GAME_Highguard, 0xFFD8, "0A19A13B9428F4F24498091A1CCF45AF4BD0790716EE141F14D367C2FC3F5DD4330ED70810452353DC752F2737CA2DC052B15F9F5BABDE964F618D5FFBC4A7AA29EA6B7EF603A8926B8CF4C4FA51C8D250350458D42E6131FC30046280CD583E87F15610"},
+    };
+    for (const Vector& vector : vectors) {
+        std::size_t length = vector.expected.size() / 2;
+        std::vector<std::byte> encrypted(fileSize);
+        for (std::size_t i = 0; i < length; i++)
+            encrypted[vector.offset + i] = static_cast<std::byte>(i * 7 + 3);
+        MemorySource metaSource("Test.ucas.meta", meta);
+        auto source = ue5parse::openTheiaSource(std::make_unique<MemorySource>("Test.ucas", std::move(encrypted)), metaSource, vector.game);
+        REQUIRE(source);
+        std::vector<std::byte> read(length);
+        REQUIRE((*source)->read(vector.offset, read));
+        std::string hex;
+        for (std::byte value : read) {
+            constexpr std::string_view digits = "0123456789ABCDEF";
+            hex += digits[static_cast<std::uint8_t>(value) >> 4];
+            hex += digits[static_cast<std::uint8_t>(value) & 15];
+        }
+        CHECK(hex == vector.expected);
+    }
+    MemorySource metaSource("Test.ucas.meta", meta);
+    CHECK(!ue5parse::openTheiaSource(std::make_unique<MemorySource>("Test.ucas", std::vector<std::byte>(100)), metaSource, EGame::GAME_ArcRaiders));
+    CHECK(!ue5parse::openTheiaSource(std::make_unique<MemorySource>("Test.ucas", std::vector<std::byte>(fileSize)), metaSource, EGame::GAME_UE5_3));
 }
