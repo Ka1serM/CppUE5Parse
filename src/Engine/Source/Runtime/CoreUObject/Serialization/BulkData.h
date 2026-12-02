@@ -45,12 +45,16 @@ public:
     Result<void> ReadInto(std::span<std::byte> Output) const;
 
 private:
+    void SerializeLegacy(FArchive& Ar);
+    bool IsLegacyCompressed() const;
     int64 GetOffsetFixUp() const;
     uint64 GetEndOfFileOffset() const;
 
     FLinkerLoad* Linker = nullptr;
     uint32 BulkDataFlags = 0;
     int64 SizeOnDisk = 0;
+    //! The size after decompression of a compressed UE3 payload.
+    int64 UncompressedSize = 0;
     int64 OffsetInFile = 0;
     uint8 CookedIndex = 0;
     int64 InlineChunkOffset = -1;

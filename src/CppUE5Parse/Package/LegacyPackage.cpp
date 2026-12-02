@@ -134,6 +134,7 @@ Result<SummaryOffsets> readSummary(ByteReader& reader, EGame game, PackageHeader
         if (legacyFileVersion <= -8)
             fileVersion.fileVersionUE5 = reader.read<std::int32_t>();
         licenseeVersion = reader.read<std::int32_t>();
+        header.licenseeVersion = licenseeVersion;
         header.unversioned = fileVersion.fileVersionUE4 == 0 && fileVersion.fileVersionUE5 == 0 && licenseeVersion == 0;
         header.fileVersion = header.unversioned ? getPackageFileVersion(game) : fileVersion;
     }
@@ -389,6 +390,7 @@ Result<UE3Summary> readSummaryUE3(ByteReader& reader, EGame game, PackageHeader&
         return fail(ErrorCode::UnsupportedVersion, "parseUE3PackageHeader.legacyFileVersion");
     summary.licensee = legacyFileVersion >> 16;
     header.fileVersion = FPackageFileVersion{0, 0, legacyFileVersion & 0xFFFF};
+    header.licenseeVersion = summary.licensee;
     header.unversioned = false;
     header.unversionedProperties = false;
     const FPackageFileVersion& version = header.fileVersion;

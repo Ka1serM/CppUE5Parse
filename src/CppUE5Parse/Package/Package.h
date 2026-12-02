@@ -38,6 +38,7 @@ struct PackageHeader {
     std::unique_ptr<Arena> storage = std::make_unique<Arena>(4096);
     FName name;
     FPackageFileVersion fileVersion;
+    std::int32_t licenseeVersion = 0;
     std::vector<FCustomVersion> customVersions;
     bool unversionedProperties = true;
     bool unversioned = true;
@@ -58,6 +59,7 @@ public:
     const FileProvider& getProvider() const { return *provider; }
     FName getName() const { return header.name; }
     FPackageFileVersion getFileVersion() const { return header.fileVersion; }
+    std::int32_t getLicenseeVersion() const { return header.licenseeVersion; }
     std::span<const FCustomVersion> getCustomVersions() const { return header.customVersions; }
     bool hasUnversionedProperties() const { return header.unversionedProperties; }
     bool isUnversioned() const { return header.unversioned; }
