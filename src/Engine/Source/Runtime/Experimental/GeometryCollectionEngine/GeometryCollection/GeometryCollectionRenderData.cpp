@@ -32,6 +32,9 @@ void FGeometryCollectionRenderData::Serialize(FArchive& Ar) {
         NaniteResources.Serialize(Ar);
     if (Ar.GetGame() >= EGame::GAME_UE5_7)
         Ar << PreSkinnedBounds;
+    //! Gears of War: E-Day saves an empty vertex buffer when the mesh data is not used.
+    if (Ar.GetGame() == EGame::GAME_GearsofWarEDay && MeshResource.StaticMeshVertexBuffer.GetNumVertices() == 0)
+        bHasMeshData = false;
 }
 
 }

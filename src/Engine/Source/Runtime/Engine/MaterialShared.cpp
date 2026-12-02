@@ -83,7 +83,7 @@ void Unfreeze(FMemoryImageReader& Reader, FPreshaderData& Value) {
         Reader.ReadArray(Value.Names, 4u, [](FMemoryImageReader& Element, FName& Name) { Name = Element.ReadScriptName(); });
     if (Reader.GetGame() >= EGame::GAME_UE5_0 && Reader.GetGame() < EGame::GAME_UE5_1) {
         Reader.ReadArray(Value.NameOffsets);
-    } else if (Reader.GetGame() >= EGame::GAME_UE5_1 && !bHasPreshader2) {
+    } else if (Reader.GetGame() >= EGame::GAME_UE5_1 && !bHasPreshader2 && Reader.GetGame() != EGame::GAME_GearsofWarEDay) {
         Reader.ReadArray(Value.StructTypes);
         Reader.ReadArray(Value.StructComponentTypes);
     }
@@ -247,7 +247,7 @@ void Unfreeze(FMemoryImageReader& Reader, FUniformExpressionSet& Value) {
         UnfreezeUE4(Reader, Value);
         return;
     }
-    if (Game >= EGame::GAME_UE5_6)
+    if (Game >= EGame::GAME_UE5_6 && Game != EGame::GAME_GearsofWarEDay)
         Reader.ReadArray(Value.UniformParameterEvaluations);
     //! Aion 2 writes a second array of numeric parameters before the preshaders.
     if (Game == EGame::GAME_Aion2) {

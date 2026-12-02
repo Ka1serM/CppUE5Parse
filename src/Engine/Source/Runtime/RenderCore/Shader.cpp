@@ -53,6 +53,8 @@ void Unfreeze(FMemoryImageReader& Reader, FShaderParameterMapInfo& Value) {
     if (Reader.GetGame() == EGame::GAME_ArenaBreakoutInfinite || Reader.GetGame() == EGame::GAME_HonorofKingsWorld)
         Reader.Skip(16);
     Reader.ReadArray(Value.LooseParameterBuffers);
+    if (Reader.GetGame() == EGame::GAME_GearsofWarEDay)
+        Reader.Skip(8);
     if (Reader.GetGame() >= EGame::GAME_UE4_26)
         Value.Hash = Reader.Read<uint64>();
     if (Reader.GetGame() == EGame::GAME_ArenaBreakoutInfinite)
