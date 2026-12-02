@@ -609,6 +609,8 @@ int32 GetScreenSizeCount(EGame Game) {
         return 16;
     if (Game == EGame::GAME_Stalker2)
         return 14;
+    if (Game == EGame::GAME_TheBloodofDawnwalker)
+        return 2;
     return Game >= EGame::GAME_UE4_9 ? 8 : 4;
 }
 
@@ -787,7 +789,8 @@ void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
         ScaleRocoKingdomWorldPositions(LODResources, Bounds);
     //! UE 4.15 does not write bLODsShareStaticLighting.
     if (Game < EGame::GAME_UE4_15 || Game >= EGame::GAME_UE4_16) {
-        if (Game >= EGame::GAME_UE5_6 || Game == EGame::GAME_GrayZoneWarfare || Game == EGame::GAME_HighOnLife2 || Game == EGame::GAME_Gothic1Remake) {
+        if (Game >= EGame::GAME_UE5_6 || Game == EGame::GAME_GrayZoneWarfare || Game == EGame::GAME_HighOnLife2 || Game == EGame::GAME_Gothic1Remake ||
+            Game == EGame::GAME_TheBloodofDawnwalker) {
             uint8 RenderDataFlags = 0;
             Ar << RenderDataFlags;
             bLODsShareStaticLighting = (RenderDataFlags & 1) != 0;
@@ -804,7 +807,7 @@ void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
         Ar.SkipBytes(4 * (Game == EGame::GAME_Abzu ? 4 : MaxStreamingTexCoords) + 4);
     if (Game == EGame::GAME_DeltaForce || Game == EGame::GAME_DeadzoneRogue)
         Ar.SkipBytes(4);
-    if (Game == EGame::GAME_InfinityNikki)
+    if (Game == EGame::GAME_InfinityNikki || Game == EGame::GAME_RogueCompany)
         Ar.SkipBytes(8);
     const int32 ScreenSizeCount = GetScreenSizeCount(Game);
     for (int32 i = 0; i < ScreenSizeCount; i++) {
@@ -818,7 +821,7 @@ void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
             ScreenSize[i] = Size;
         if (Game == EGame::GAME_HogwartsLegacy)
             Ar.SkipBytes(8);
-        if (Game == EGame::GAME_VisionsofMana)
+        if (Game == EGame::GAME_VisionsofMana || Game == EGame::GAME_ValorantSource)
             Ar.SkipBytes(4);
     }
     if (Game == EGame::GAME_Borderlands3)
