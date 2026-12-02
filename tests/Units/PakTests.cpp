@@ -1,3 +1,4 @@
+#include <array>
 #include <cstdint>
 #include <utility>
 #include <cstring>
@@ -8,6 +9,7 @@
 
 #include "CppUE5Parse/Crypto/Blake3.h"
 #include "CppUE5Parse/GameTypes/Century/CenturyDecrypt.h"
+#include "CppUE5Parse/GameTypes/GameForPeace/GameForPeaceIni.h"
 #include "CppUE5Parse/GameTypes/SleeplessWilds/SleeplessWildsOodle.h"
 #include "CppUE5Parse/VFS/Pak.h"
 #include "Test.h"
@@ -436,4 +438,19 @@ TEST(sleeplessWildsOodleHeaderFix) {
     std::byte other[] = {std::byte{0x8C}, std::byte{0x0A}};
     ue5parse::fixSleeplessWildsOodleHeader(other);
     CHECK(other[1] == std::byte{0x0A});
+}
+
+TEST(gameForPeacePlainIniDropsHeader) {
+    std::string_view text = "Linimass[Core]";
+    std::vector<std::byte> file(text.size());
+    std::memcpy(file.data(), text.data(), text.size());
+    std::array<std::byte, 8> start{};
+    std::memcpy(start.data(), file.data(), start.size());
+    CHECK(ue5parse::getGameForPeaceIniSize(start, file.size()) == 6);
+    ue5parse::decryptGameForPeaceIni(file);
+    REQUIRE(file.size() == 6);
+    CHECK(file[0] == std::byte{'['});
+    std::vector<std::byte> other(10, std::byte{0x41});
+    ue5parse::decryptGameForPeaceIni(other);
+    CHECK(other.size() == 10);
 }

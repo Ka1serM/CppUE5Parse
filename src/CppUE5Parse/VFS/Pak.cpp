@@ -984,8 +984,7 @@ void applyEntryPath(const FPakInfo& info, std::string_view path, FPakEntry& entr
         entry.customData = path.ends_with(".ini") ? transformedFile : 0;
         return;
     case EGame::GAME_GameForPeace:
-        //! Game for Peace decrypts ini files only when they are compressed.
-        entry.customData = path.ends_with(".ini") && entry.compressionMethodIndex != 0 ? transformedFile : 0;
+        entry.customData = path.ends_with(".ini") ? transformedFile : 0;
         return;
     case EGame::GAME_WutheringWaves:
         if (entry.customData == 1)
@@ -1263,6 +1262,12 @@ std::uint64_t PakFile::getFileSize(std::size_t index) const {
     if (info.game == EGame::GAME_NevernessToEverness && entry.customData == transformedFile) {
         Result<std::vector<std::byte>> file = readTransformed(index, {});
         return file ? file->size() : entry.uncompressedSize;
+    }
+    if (info.game == EGame::GAME_GameForPeace && entry.customData == transformedFile && entry.uncompressedSize >= 8) {
+        std::array<std::byte, 8> start{};
+        if (!readStored(index, 0, start, {}))
+            return entry.uncompressedSize;
+        return getGameForPeaceIniSize(start, entry.uncompressedSize);
     }
     if (info.game != EGame::GAME_ArenaBreakoutInfinite || entry.customData != static_cast<std::uint8_t>(ArenaBreakoutInfiniteFile::Ini) || entry.uncompressedSize < 8)
         return entry.uncompressedSize;

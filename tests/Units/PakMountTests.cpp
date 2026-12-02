@@ -154,12 +154,16 @@ std::vector<std::byte> makeGameForPeaceIni(std::size_t size) {
     return stored;
 }
 
+//! The plain file drops the eight byte header that the XOR turns into "Linimass".
 bool isGameForPeaceIniPlain(std::span<const std::byte> stored, std::span<const std::byte> read) {
-    if (stored.size() != read.size())
+    constexpr std::string_view header = "Linimass";
+    if (stored.size() != read.size() + header.size())
         return false;
-    for (std::size_t i = 0; i < stored.size(); i++)
-        if ((stored[i] ^ static_cast<std::byte>(gameForPeaceIniKey[i % gameForPeaceIniKey.size()])) != read[i])
+    for (std::size_t i = 0; i < stored.size(); i++) {
+        std::byte plain = stored[i] ^ static_cast<std::byte>(gameForPeaceIniKey[i % gameForPeaceIniKey.size()]);
+        if (i < header.size() ? plain != static_cast<std::byte>(header[i]) : plain != read[i - header.size()])
             return false;
+    }
     return true;
 }
 
@@ -349,7 +353,7 @@ TEST(gameForPeaceOldIndexReadsDirectoryAfterIndex) {
     REQUIRE(files.contains("Game/Data/Stored.ini"));
     CHECK(isGameForPeaceIniPlain(ini, files["Game/Config.ini"]));
     CHECK(files["Game/Data/Notes.txt"] == text);
-    CHECK(files["Game/Data/Stored.ini"] == ini);
+    CHECK(isGameForPeaceIniPlain(ini, files["Game/Data/Stored.ini"]));
 }
 
 TEST(gameForPeaceMapIndexReadsNamesBeforeEntries) {
