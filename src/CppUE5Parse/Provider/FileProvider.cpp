@@ -82,7 +82,7 @@ Result<MountedGame> mount(MountOptions options, std::stop_token stop) {
     Result<ScriptObjects> scripts = hasIoStore(files) ? readScriptObjects(files, stop) : ScriptObjects();
     if (!scripts)
         return std::unexpected(scripts.error());
-    Result<PackageStore> store = readPackageStore(files, stop);
+    Result<PackageStore> store = readPackageStore(files, options.game, stop);
     if (!store)
         return std::unexpected(store.error());
     return MountedGame{std::move(files), std::move(mappings), std::move(*scripts), std::move(*store), options.game, std::move(options.gameData)};
@@ -173,7 +173,7 @@ Result<std::unique_ptr<Package>> FileProvider::readPackage(FPackageId id, ChunkL
     Result<void> read = game.files.readChunk(location, 0, bytes);
     if (!read)
         return std::unexpected(read.error());
-    std::uint32_t headerSize = peekZenHeaderSize(bytes);
+    std::uint32_t headerSize = peekZenHeaderSize(bytes, game.game);
     if (headerSize == 0 || headerSize > size)
         return fail(ErrorCode::InvalidData, "FileProvider.loadPackage.headerSize");
     if (headerSize > bytes.size()) {

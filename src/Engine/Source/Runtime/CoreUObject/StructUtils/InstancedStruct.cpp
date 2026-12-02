@@ -64,7 +64,9 @@ bool FInstancedStruct::operator==(const FInstancedStruct& Other) const {
 
 //! Only an editor save that is not a cook writes the 0xABABABAB header of UE 5.0 to 5.2, so a cooked instance starts with the version byte.
 bool FInstancedStruct::Serialize(FArchive& Ar) {
-    if (!Ar.CustomVerAtLeast(FInstancedStructCustomVersion::GUID, FInstancedStructCustomVersion::CustomVersionAdded, EGame::GAME_UE5_3)) {
+    //! Arena Breakout Mobile writes the UE 5.3 format on an older engine.
+    if (Ar.GetGame() != EGame::GAME_ArenaBreakoutMobile
+        && !Ar.CustomVerAtLeast(FInstancedStructCustomVersion::GUID, FInstancedStructCustomVersion::CustomVersionAdded, EGame::GAME_UE5_3)) {
         uint8 Version = 0;
         Ar << Version;
         if (Version != 0) {

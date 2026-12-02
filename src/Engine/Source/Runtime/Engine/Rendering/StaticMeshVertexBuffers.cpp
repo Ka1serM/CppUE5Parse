@@ -127,17 +127,55 @@ void SerializeSuicideSquadPositions(FArchive& Ar, uint32& Stride, uint32& NumVer
     });
 }
 
+void ReadBoundsScaledPositions(FArchive& Ar, const FVector3f& Origin, const FVector3f& Extent, TArray<FVector3f>& OutPositions) {
+    ReadPositions(Ar, 8, OutPositions, [&](FArchive& InAr) {
+        const FVector3f Packed = ReadSignedShortPosition(InAr);
+        return FVector3f(Packed.X * Extent.X + Origin.X, Packed.Y * Extent.Y + Origin.Y, Packed.Z * Extent.Z + Origin.Z);
+    });
+}
+
+void ReadScaledOrFullPositions(FArchive& Ar, uint32 Stride, const FVector3f& Origin, const FVector3f& Extent, TArray<FVector3f>& OutPositions) {
+    if (Stride == 8)
+        ReadBoundsScaledPositions(Ar, Origin, Extent, OutPositions);
+    else if (Stride == 12)
+        ReadFullPositions(Ar, OutPositions);
+    else
+        Ar.SetError(ErrorCode::InvalidData, "FPositionVertexBuffer.Stride");
+}
+
+//! Gangstar Mirage City stores full positions, or positions in a box, or quantized positions that need the mesh bounds.
+void SerializeGangstarMirageCityPositions(FArchive& Ar, uint32 Stride, TArray<FVector3f>& OutPositions) {
+    const int64 Start = Ar.Tell();
+    uint32 ElementSize = 0;
+    Ar << ElementSize;
+    Ar.Seek(Start);
+    if (ElementSize == Stride) {
+        ReadFullPositions(Ar, OutPositions);
+        return;
+    }
+    uint8 Unknown = 0;
+    uint8 bIsCompressed = 0;
+    Ar << Unknown << bIsCompressed;
+    if (bIsCompressed == 0) {
+        Ar.SkipBytes(2 * 12 + 1);
+        ReadFullPositions(Ar, OutPositions);
+        return;
+    }
+    Ar.SkipBytes(3 * 12);
+    ReadPositions(Ar, 8, OutPositions, ReadUnsignedShortPosition);
+}
+
 bool SerializeGamePositions(FArchive& Ar, uint32& Stride, uint32& NumVertices, TArray<FVector3f>& OutPositions) {
     switch (Ar.GetGame()) {
     case EGame::GAME_Undawn:
     case EGame::GAME_RacingMaster: {
-        if (Ar.GetGame() == EGame::GAME_Undawn) {
-            bool bUseFullPrecisionPositions = false;
+        bool bUseFullPrecisionPositions = false;
+        if (Ar.GetGame() == EGame::GAME_Undawn)
             Ar << bUseFullPrecisionPositions;
-        }
         Ar << Stride << NumVertices;
-        //! Undawn stores half positions even when its flag says full precision.
-        if (Ar.GetGame() == EGame::GAME_RacingMaster && Stride == 12)
+        if (Ar.GetGame() == EGame::GAME_RacingMaster)
+            bUseFullPrecisionPositions = Stride == 12;
+        if (bUseFullPrecisionPositions)
             ReadFullPositions(Ar, OutPositions);
         else
             ReadPositions(Ar, 8, OutPositions, ReadHalfPosition);
@@ -167,7 +205,8 @@ bool SerializeGamePositions(FArchive& Ar, uint32& Stride, uint32& NumVertices, T
 
 bool SerializeGameStridePositions(FArchive& Ar, uint32 Stride, TArray<FVector3f>& OutPositions) {
     switch (Ar.GetGame()) {
-    case EGame::GAME_Valorant_PRE_11_2: {
+    case EGame::GAME_Valorant_PRE_11_2:
+    case EGame::GAME_NeedForSpeedMobile: {
         bool bUseFullPrecisionPositions = false;
         Ar << bUseFullPrecisionPositions;
         const FVector3f Origin = ReadFloatPosition(Ar);
@@ -175,13 +214,11 @@ bool SerializeGameStridePositions(FArchive& Ar, uint32 Stride, TArray<FVector3f>
         Ar.SkipBytes(4);
         if (bUseFullPrecisionPositions)
             return false;
-        ReadPositions(Ar, 8, OutPositions, [&](FArchive& InAr) {
-            const FVector3f Packed = ReadSignedShortPosition(InAr);
-            return FVector3f(Packed.X * Extent.X + Origin.X, Packed.Y * Extent.Y + Origin.Y, Packed.Z * Extent.Z + Origin.Z);
-        });
+        ReadBoundsScaledPositions(Ar, Origin, Extent, OutPositions);
         return true;
     }
     case EGame::GAME_Gothic1Remake:
+    case EGame::GAME_DestroyAllHumans2Reprobed:
         if (Stride != 8)
             return false;
         ReadPositions(Ar, 8, OutPositions, ReadScaledHalfPosition);
@@ -204,6 +241,36 @@ bool SerializeGameStridePositions(FArchive& Ar, uint32 Stride, TArray<FVector3f>
         else
             Ar.SetError(ErrorCode::InvalidData, "FPositionVertexBuffer.Stride");
         return true;
+    case EGame::GAME_ArenaBreakoutInfinite:
+    case EGame::GAME_ArenaBreakoutMobile: {
+        if (Stride != 8)
+            return false;
+        const FVector3f Origin = ReadFloatPosition(Ar);
+        const FVector3f Extent = ReadFloatPosition(Ar);
+        Ar.SkipBytes(4);
+        ReadBoundsScaledPositions(Ar, Origin, Extent, OutPositions);
+        return true;
+    }
+    case EGame::GAME_GangstarMirageCity:
+        SerializeGangstarMirageCityPositions(Ar, Stride, OutPositions);
+        return true;
+    case EGame::GAME_TamasShadowveil:
+        Ar.SkipBytes(4);
+        return false;
+    case EGame::GAME_MonsterHunterOutlanders: {
+        Ar.SkipBytes(4);
+        const FVector3f Origin = ReadFloatPosition(Ar);
+        const FVector3f Extent = ReadFloatPosition(Ar);
+        ReadScaledOrFullPositions(Ar, Stride, Origin, Extent, OutPositions);
+        return true;
+    }
+    case EGame::GAME_Splitgate2:
+    case EGame::GAME_Empulse:
+        Ar.SkipBytes(1);
+        if (Stride != 8)
+            return false;
+        ReadPositions(Ar, 8, OutPositions, ReadScaledHalfPosition);
+        return true;
     case EGame::GAME_FateTrigger: {
         uint8 bHasBox = 0;
         Ar << bHasBox;
@@ -225,6 +292,9 @@ void FPositionVertexBuffer::Serialize(FArchive& Ar) {
     if (SerializeGamePositions(Ar, Stride, NumVertices, VertexData))
         return;
     Ar << Stride << NumVertices;
+    //! Gears of War: E-Day stores no positions for an empty buffer.
+    if (Ar.GetGame() == EGame::GAME_GearsofWarEDay && NumVertices == 0)
+        return;
     if (SerializeGameStridePositions(Ar, Stride, VertexData))
         return;
     if (Ar.GetGame() == EGame::GAME_WorldofJadeDynasty) {
@@ -400,7 +470,7 @@ void FRawStaticIndexBuffer::Serialize(FArchive& Ar) {
         return;
     const int32 Size = BulkCount * BulkElementSize;
     std::span<const std::byte> Bytes = Ar.ReadView(Size);
-    if (Ar.GetGame() >= EGame::GAME_UE4_25 && Ar.GetGame() != EGame::GAME_DeltaForce) {
+    if (Ar.GetGame() >= EGame::GAME_UE4_25 && Ar.GetGame() != EGame::GAME_DeltaForce && Ar.GetGame() != EGame::GAME_ArenaBreakoutMobile) {
         bool bShouldExpandTo32Bit = false;
         Ar << bShouldExpandTo32Bit;
     }

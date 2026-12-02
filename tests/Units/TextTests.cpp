@@ -154,8 +154,58 @@ TEST(argumentDataIntIs64BitSinceUE5) {
     for (EGame game : {EGame::GAME_UE4_27, EGame::GAME_UE5_0}) {
         Writer out;
         writeIntArgumentText(out, game);
-        CHECK(readsToMarker(out, game, "{A}"));
+        CHECK(readsToMarker(out, game, "7"));
     }
+}
+
+TEST(namedFormatSubstitutesArguments) {
+    Writer out;
+    out.put<std::uint32_t>(0);
+    out.put<std::int8_t>(1);
+    writeBaseText(out, "{Count} of {Total}, {count}");
+    out.put<std::int32_t>(2);
+    out.string("Count");
+    out.put<std::uint8_t>(0);
+    out.put<std::int64_t>(3);
+    out.string("Total");
+    out.put<std::uint8_t>(4);
+    writeBaseText(out, "ten");
+    CHECK(readsToMarker(out, EGame::GAME_UE5_4, "3 of ten, {count}"));
+}
+
+TEST(orderedFormatSubstitutesArgumentIndices) {
+    Writer out;
+    out.put<std::uint32_t>(0);
+    out.put<std::int8_t>(2);
+    writeBaseText(out, "{1} before {0}");
+    out.put<std::int32_t>(2);
+    out.put<std::uint8_t>(0);
+    out.put<std::int64_t>(5);
+    out.put<std::uint8_t>(0);
+    out.put<std::int64_t>(6);
+    CHECK(readsToMarker(out, EGame::GAME_UE5_4, "6 before 5"));
+}
+
+TEST(zeusTextReadsNumericLocalizationKey) {
+    Writer out;
+    out.put<std::uint32_t>(0);
+    out.put<std::int8_t>(22);
+    out.put<std::uint64_t>(42);
+    out.put(endMarker);
+    FMemoryReaderView reader(out.bytes);
+    reader.SetGame(EGame::GAME_Zeus);
+    FText text;
+    std::uint32_t next = 0;
+    reader << text << next;
+    REQUIRE(!reader.IsError());
+    CHECK(next == endMarker);
+}
+
+TEST(empulseTextSkipsTrailingBytes) {
+    Writer out;
+    writeBaseText(out, "Hello");
+    out.put<std::uint32_t>(0xFFFFFFFF);
+    CHECK(readsToMarker(out, EGame::GAME_Empulse, "Hello"));
 }
 
 TEST(embersOfTheUncrownedTextRejectsBadBase64) {

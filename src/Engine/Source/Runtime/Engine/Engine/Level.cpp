@@ -117,6 +117,9 @@ void SerializePrecomputedVolumeDistanceField(FArchive& Ar) {
     int32 VolumeSizeY = 0;
     int32 VolumeSizeZ = 0;
     Ar << VolumeMaxDistance << VolumeBox << VolumeSizeX << VolumeSizeY << VolumeSizeZ;
+    //! Lord of Mysteries stores no distance field data.
+    if (Ar.GetGame() == EGame::GAME_LordOfMysteries)
+        return;
     Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(4)) * 4);
 }
 
@@ -149,11 +152,23 @@ void ULevel::Serialize(FArchive& Ar) {
     if (!Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::MapBuildDataSeparatePackage, EGame::GAME_UE4_14))
         SerializeLegacyLightVolume(Ar);
     //! The Outlast Trials stores no precomputed visibility.
-    if (Ar.GetGame() != EGame::GAME_OutlastTrials)
+    if (Ar.GetGame() != EGame::GAME_OutlastTrials) {
+        //! Lord of Mysteries and VALORANT: Source store more bytes before the precomputed visibility.
+        if (Ar.GetGame() == EGame::GAME_LordOfMysteries)
+            Ar.SkipBytes(8);
+        if (Ar.GetGame() == EGame::GAME_ValorantSource)
+            Ar.SkipBytes(28);
+        //! Tamas: Shadowveil stores no precomputed visibility and distance field.
+        if (Ar.GetGame() == EGame::GAME_TamasShadowveil)
+            return;
         SerializePrecomputedVisibility(Ar);
+    }
     if (Ar.GetGame() == EGame::GAME_AssaultFireFuture && Ar.Read<int32>() != 0)
         return;
     SerializePrecomputedVolumeDistanceField(Ar);
+    //! Arena Breakout: Infinite stores 57 more bytes after the distance field.
+    if (Ar.GetGame() == EGame::GAME_ArenaBreakoutInfinite)
+        Ar.SkipBytes(57);
 }
 
 void ULevel::PostLoad() {

@@ -21,6 +21,11 @@ FArchive& operator<<(FArchive& Ar, FLightmassPrimitiveSettings& Settings) {
     if (Ar.UEVer() >= EUnrealEngineObjectUE4Version::NEW_LIGHTMASS_PRIMITIVE_SETTING)
         Ar << bUseVertexNormalForHemisphereGather;
     Ar << Settings.EmissiveLightFalloffExponent << Settings.EmissiveLightExplicitInfluenceRadius << Settings.EmissiveBoost << Settings.DiffuseBoost;
+    //! The Vanishing of Ethan Carter still stores the specular boost that UE4 removed.
+    if (Ar.GetGame() == EGame::GAME_TheVanishingofEthanCarter) {
+        float SpecularBoost = 0.0f;
+        Ar << SpecularBoost;
+    }
     Settings.bUseTwoSidedLighting = bUseTwoSidedLighting;
     Settings.bShadowIndirectOnly = bShadowIndirectOnly;
     Settings.bUseEmissiveForStaticLighting = bUseEmissiveForStaticLighting;

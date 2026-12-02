@@ -42,7 +42,7 @@ struct FRigVMObjectVersion {
 private:
     static EGame Since(Type Version) {
         if (Version >= NativizedFunctionAsCallables)
-            return EGame::GAME_UE5_9;
+            return EGame::GAME_UE6_0;
         if (Version >= LocalizedRegistryWithRelativeSeekOffset)
             return EGame::GAME_UE5_8;
         if (Version >= LocalizedRegistry)

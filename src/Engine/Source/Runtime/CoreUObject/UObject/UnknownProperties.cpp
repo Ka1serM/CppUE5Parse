@@ -34,6 +34,8 @@ constexpr FName NAME_SoftObjectProperty("SoftObjectProperty");
 constexpr FName NAME_SoftClassProperty("SoftClassProperty");
 constexpr FName NAME_AssetObjectProperty("AssetObjectProperty");
 constexpr FName NAME_AssetClassProperty("AssetClassProperty");
+constexpr FName NAME_ReferenceProperty("ReferenceProperty");
+constexpr FName NAME_VerseFunctionProperty("VerseFunctionProperty");
 constexpr FName NAME_InterfaceProperty("InterfaceProperty");
 constexpr FName NAME_DelegateProperty("DelegateProperty");
 constexpr FName NAME_MulticastDelegateProperty("MulticastDelegateProperty");
@@ -123,9 +125,12 @@ FProperty* NewProperty(FName Name, const FPropertyTypeName& Type, FFieldVariant 
         return NewObjectReference<FLazyObjectProperty>(Owner, Name);
     if (Kind == NAME_SoftObjectProperty || Kind == NAME_SoftClassProperty || Kind == NAME_AssetObjectProperty || Kind == NAME_AssetClassProperty)
         return NewObjectReference<FSoftObjectProperty>(Owner, Name);
+    //! Fortnite saves a Verse reference as a soft object path.
+    if (Kind == NAME_ReferenceProperty)
+        return NewObjectReference<FSoftObjectProperty>(Owner, Name);
     if (Kind == NAME_InterfaceProperty)
         return new FInterfaceProperty(Owner, Name);
-    if (Kind == NAME_DelegateProperty)
+    if (Kind == NAME_DelegateProperty || Kind == NAME_VerseFunctionProperty)
         return new FDelegateProperty(Owner, Name);
     if (Kind == NAME_MulticastDelegateProperty || Kind == NAME_MulticastInlineDelegateProperty)
         return new FMulticastInlineDelegateProperty(Owner, Name);

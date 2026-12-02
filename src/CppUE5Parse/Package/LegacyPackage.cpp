@@ -15,10 +15,13 @@ constexpr std::uint32_t packageFileTag = 0x9E2A83C1;
 constexpr std::uint32_t stateOfDecay2PackageTag = 0x00656E6F;
 //! Ash Echoes replaces the package tag; the rest of the summary is standard.
 constexpr std::uint32_t ashEchoesPackageTag = 0x56DE5ECA;
+//! Line of Sight replaces the package tag; the rest of the summary is standard.
+constexpr std::uint32_t lineOfSightPackageTag = 0x180477E3;
 //! Tower of Fantasy XORs the summary counts and offsets with this value.
 constexpr std::uint32_t towerOfFantasySummaryMask = 0xEEB2CEC7;
 constexpr std::uint32_t packageFilterEditorOnly = 0x80000000;
 constexpr std::uint32_t packageUnversionedProperties = 0x2000;
+constexpr std::uint32_t packageUncookedOnly = 0x100;
 constexpr std::int32_t oldestLegacyFileVersion = -9;
 constexpr std::uint32_t dataResourceAddedCookedIndex = 2;
 
@@ -99,7 +102,7 @@ Result<SummaryOffsets> readSummary(ByteReader& reader, EGame game, PackageHeader
     SummaryOffsets summary;
     std::uint32_t tag = reader.read<std::uint32_t>();
     bool stateOfDecay2 = tag == stateOfDecay2PackageTag && game == EGame::GAME_StateOfDecay2;
-    if (tag != packageFileTag && tag != ashEchoesPackageTag && !stateOfDecay2)
+    if (tag != packageFileTag && tag != ashEchoesPackageTag && tag != lineOfSightPackageTag && !stateOfDecay2)
         return fail(ErrorCode::InvalidData, "parseLegacyPackageHeader.tag");
     std::int32_t legacyFileVersion = 0;
     std::int32_t licenseeVersion = 0;
@@ -122,6 +125,9 @@ Result<SummaryOffsets> readSummary(ByteReader& reader, EGame game, PackageHeader
         //! Days Gone stores a wrong UE4 file version.
         if (game == EGame::GAME_DaysGone)
             fileVersion.fileVersionUE4 = 498;
+        //! The First Berserker: Khazan stores a wrong UE4 file version.
+        if (game == EGame::GAME_TheFirstBerserkerKhazan)
+            fileVersion.fileVersionUE4 = static_cast<std::int32_t>(V4::AUTOMATIC_VERSION);
         if (legacyFileVersion <= -8)
             fileVersion.fileVersionUE5 = reader.read<std::int32_t>();
         licenseeVersion = reader.read<std::int32_t>();
@@ -164,6 +170,9 @@ Result<SummaryOffsets> readSummary(ByteReader& reader, EGame game, PackageHeader
     if (version >= V4::ADD_STRING_ASSET_REFERENCES_MAP)
         reader.skip(2 * sizeof(std::int32_t));
     if (version >= V4::ADDED_SEARCHABLE_NAMES)
+        reader.skip(sizeof(std::int32_t));
+    //! Days Gone stores 4 more bytes before the thumbnail table offset in uncooked-only packages.
+    if (game == EGame::GAME_DaysGone && (summary.packageFlags & packageUncookedOnly) != 0)
         reader.skip(sizeof(std::int32_t));
     reader.skip(sizeof(std::int32_t));
     if (version >= V5::IMPORT_TYPE_HIERARCHIES || game == EGame::GAME_DeltaForce)

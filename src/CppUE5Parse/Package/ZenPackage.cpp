@@ -63,6 +63,8 @@ Result<std::vector<FName>> readImportedPackageNames(std::span<const std::byte> b
 }
 
 std::size_t getZenSummarySize(EGame game) {
+    if (usesEarlyAccessZenFormat(game))
+        return 40;
     return game >= EGame::GAME_UE5_3 ? 52 : 44;
 }
 
@@ -127,11 +129,11 @@ Result<void> readExportOffsets(std::span<const std::byte> data, const ZenSummary
 
 }
 
-std::uint32_t peekZenHeaderSize(std::span<const std::byte> summary) {
+std::uint32_t peekZenHeaderSize(std::span<const std::byte> summary, EGame game) {
     if (summary.size() < 8)
         return 0;
     std::uint32_t size;
-    std::memcpy(&size, summary.data() + 4, 4);
+    std::memcpy(&size, summary.data() + (usesEarlyAccessZenFormat(game) ? 0 : 4), 4);
     return size;
 }
 
@@ -141,16 +143,20 @@ Result<ZenPackageHeader> parseZenPackageHeader(std::span<const std::byte> data, 
     PackageHeader& common = header.common;
     ByteReader reader{data};
 
+    const bool bEarlyAccess = usesEarlyAccessZenFormat(game);
     ZenSummary summary;
-    summary.hasVersioningInfo = reader.read<std::uint32_t>();
+    summary.hasVersioningInfo = bEarlyAccess ? 0 : reader.read<std::uint32_t>();
     summary.headerSize = reader.read<std::uint32_t>();
     summary.name = reader.read<FMappedName>();
     summary.packageFlags = reader.read<std::uint32_t>();
     summary.cookedHeaderSize = reader.read<std::uint32_t>();
-    summary.importedPublicExportHashesOffset = reader.read<std::int32_t>();
+    summary.importedPublicExportHashesOffset = bEarlyAccess ? 0 : reader.read<std::int32_t>();
     summary.importMapOffset = reader.read<std::int32_t>();
     summary.exportMapOffset = reader.read<std::int32_t>();
     summary.exportBundleEntriesOffset = reader.read<std::int32_t>();
+    //! The early access summary has no imported public export hashes; a package import stores the export hash.
+    if (bEarlyAccess)
+        summary.importedPublicExportHashesOffset = summary.importMapOffset;
     if (game >= EGame::GAME_UE5_3) {
         summary.dependencyBundleHeadersOffset = reader.read<std::int32_t>();
         summary.dependencyBundleEntriesOffset = reader.read<std::int32_t>();
@@ -249,8 +255,14 @@ Result<ZenPackageHeader> parseZenPackageHeader(std::span<const std::byte> data, 
         out.objectFlags = entry.objectFlags;
         out.serialSize = entry.cookedSerialSize;
         header.publicExportHashes[i] = entry.publicExportHash;
+        //! The early access export map stores a 32-bit export hash before the object flags.
+        if (bEarlyAccess) {
+            header.publicExportHashes[i] = entry.publicExportHash & 0xFFFFFFFFu;
+            out.objectFlags = static_cast<std::uint32_t>(entry.publicExportHash >> 32);
+        }
     }
     common.importCount = header.imports.size();
+    header.exportHashInImportIndex = bEarlyAccess;
     Result<void> offsets = readExportOffsets(data, summary, game, storeEntry, exportMap, common.exports);
     if (!offsets)
         return std::unexpected(offsets.error());
@@ -265,7 +277,7 @@ struct ZenPackage::HashLookup {
 ZenPackage::ZenPackage(const FileProvider& provider, ChunkLocation chunk, FPackageId id, ZenPackageHeader header)
     : Package(provider, std::move(header.common)), chunk(chunk), id(id), imports(std::move(header.imports)),
       importedPublicExportHashes(std::move(header.importedPublicExportHashes)), importedPackages(std::move(header.importedPackages)),
-      importedPackageNames(std::move(header.importedPackageNames)),       publicExportHashes(std::move(header.publicExportHashes)), imported(std::make_unique<std::atomic<const Package*>[]>(importedPackages.size())),
+      importedPackageNames(std::move(header.importedPackageNames)),       publicExportHashes(std::move(header.publicExportHashes)), exportHashInImportIndex(header.exportHashInImportIndex), imported(std::make_unique<std::atomic<const Package*>[]>(importedPackages.size())),
       hashLookup(std::make_unique<HashLookup>()) {}
 
 ZenPackage::~ZenPackage() = default;
@@ -309,7 +321,7 @@ ResolvedObject ZenPackage::resolveImport(std::size_t importIndex, std::stop_toke
         return {};
     std::uint32_t packageIndex = index.getImportedPackageIndex();
     std::uint32_t hashIndex = index.getImportedPublicExportHashIndex();
-    if (packageIndex >= importedPackages.size() || hashIndex >= importedPublicExportHashes.size())
+    if (packageIndex >= importedPackages.size() || (!exportHashInImportIndex && hashIndex >= importedPublicExportHashes.size()))
         return {};
     const Package* other = imported[packageIndex].load(std::memory_order_acquire);
     if (other == nullptr) {
@@ -321,7 +333,7 @@ ResolvedObject ZenPackage::resolveImport(std::size_t importIndex, std::stop_toke
         other = *loaded;
         imported[packageIndex].store(other, std::memory_order_release);
     }
-    std::int64_t exportIndex = other->findExportByPublicHash(importedPublicExportHashes[hashIndex]);
+    std::int64_t exportIndex = other->findExportByPublicHash(exportHashInImportIndex ? hashIndex : importedPublicExportHashes[hashIndex]);
     if (exportIndex < 0)
         return {};
     return ResolvedObject::makeExport(other, static_cast<std::uint32_t>(exportIndex));

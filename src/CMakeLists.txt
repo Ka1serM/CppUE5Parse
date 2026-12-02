@@ -100,6 +100,7 @@ ue5parse_add_module(SteamVRInputDevice REFLECTED DIRS ${plugins}/Runtime/Steam/S
 ue5parse_add_module(StateTreeModule REFLECTED DIRS ${plugins}/Runtime/StateTree/Source/StateTreeModule DEPENDS CppUE5Parse::AIModule)
 ue5parse_add_module(AppleARKitFaceSupport REFLECTED DIRS ${plugins}/Runtime/AR/AppleAR/AppleARKitFaceSupport/Source/AppleARKitFaceSupport DEPENDS CppUE5Parse::ProceduralMeshComponent)
 ue5parse_add_module(FacialAnimation REFLECTED DIRS ${plugins}/Editor/FacialAnimation/Source/FacialAnimation DEPENDS CppUE5Parse::Engine)
+ue5parse_add_module(WorldPartitionHLODUtilities REFLECTED DIRS ${plugins}/Editor/WorldPartitionHLODUtilities/Source/WorldPartitionHLODUtilities DEPENDS CppUE5Parse::Engine)
 ue5parse_add_module(MagicLeap REFLECTED DIRS ${plugins}/Lumin/MagicLeap/Source/MagicLeap DEPENDS CppUE5Parse::XRBase)
 ue5parse_add_module(MagicLeapController REFLECTED DIRS ${plugins}/Lumin/MagicLeap/Source/MagicLeapController DEPENDS CppUE5Parse::Engine)
 ue5parse_add_module(MagicLeapARPin REFLECTED DIRS ${plugins}/Lumin/MagicLeap/Source/MagicLeapARPin DEPENDS CppUE5Parse::Engine)

@@ -258,9 +258,22 @@ bool FSetProperty::SameType(const FProperty* Other) const {
     return FProperty::SameType(Other) && ElementProp->SameType(static_cast<const FSetProperty*>(Other)->ElementProp);
 }
 
+namespace {
+
+//! Dead Island 2 writes a property tag for each struct element type of a tagged set or map.
+void SkipDeadIsland2ElementTag(FArchive& Ar, bool bIsStruct) {
+    if (!bIsStruct || Ar.GetGame() != EGame::GAME_DeadIsland2 || Ar.UseUnversionedPropertySerialization() || Ar.UseRawPropertySerialization())
+        return;
+    FPropertyTag Tag;
+    Ar << Tag;
+}
+
+}
+
 void FSetProperty::SerializeItem(FArchive& Ar, void* Value) const {
     FScriptSetHelper Helper(this, Value);
     FDefaultConstructedPropertyElement Element(ElementProp);
+    SkipDeadIsland2ElementTag(Ar, ElementProp->IsA<FStructProperty>());
     //! Ashes of Creation keeps 4 bytes in place of the removed elements.
     if (Ar.UseRawPropertySerialization() && Ar.GetGame() == EGame::GAME_AshesOfCreation)
         Ar.SkipBytes(4);
@@ -357,6 +370,8 @@ bool FMapProperty::SameType(const FProperty* Other) const {
 void FMapProperty::SerializeItem(FArchive& Ar, void* Value) const {
     FScriptMapHelper Helper(this, Value);
     FDefaultConstructedPropertyElement Key(KeyProp);
+    SkipDeadIsland2ElementTag(Ar, KeyProp->IsA<FStructProperty>());
+    SkipDeadIsland2ElementTag(Ar, ValueProp->IsA<FStructProperty>());
     //! Ashes of Creation keeps 4 bytes in place of the removed keys.
     if (Ar.UseRawPropertySerialization() && Ar.GetGame() == EGame::GAME_AshesOfCreation)
         Ar.SkipBytes(4);
@@ -445,6 +460,8 @@ EConvertFromTypeResult FMapProperty::ConvertFromType(const FPropertyTag& Tag, FA
         NumericKey->SetIntPropertyValue(Key.GetObjAddress(), KeyValue);
         return true;
     };
+    SkipDeadIsland2ElementTag(Ar, KeyType == FName("StructProperty"));
+    SkipDeadIsland2ElementTag(Ar, ValueProp->IsA<FStructProperty>());
     const int32 NumKeysToRemove = Ar.ReadCount(0);
     for (int32 i = 0; i < NumKeysToRemove; i++) {
         if (!ReadKey())

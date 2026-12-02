@@ -244,14 +244,25 @@ FString ReadFormatArgumentValue(FArchive& Ar, int32 Depth) {
     }
 }
 
+struct FFormatArgument {
+    FString Name;
+    FString Value;
+};
+
+FString ReadFormatArgumentDataValue(FArchive& Ar, int32 Depth);
+
+FFormatArgument ReadFormatArgumentData(FArchive& Ar, int32 Depth) {
+    FFormatArgument Argument;
+    if (Ar.UEVer() >= EUnrealEngineObjectUE4Version::K2NODE_VAR_REFERENCEGUIDS)
+        Ar << Argument.Name;
+    else
+        Argument.Name = ReadText(Ar, Depth + 1).ToString();
+    Argument.Value = ReadFormatArgumentDataValue(Ar, Depth);
+    return Argument;
+}
+
 //! FFormatArgumentData stores no value for UInt.
-FString ReadFormatArgumentData(FArchive& Ar, int32 Depth) {
-    if (Ar.UEVer() >= EUnrealEngineObjectUE4Version::K2NODE_VAR_REFERENCEGUIDS) {
-        FString Name;
-        Ar << Name;
-    } else {
-        ReadText(Ar, Depth + 1);
-    }
+FString ReadFormatArgumentDataValue(FArchive& Ar, int32 Depth) {
     uint8 Type = static_cast<uint8>(EFormatArgumentType::Text);
     if (Ar.CustomVerAtLeast(FEditorObjectVersion::GUID, FEditorObjectVersion::TextFormatArgumentDataIsVariant, EGame::GAME_UE4_13))
         Ar << Type;
@@ -335,6 +346,9 @@ FText ReadTextBeforeHistory(FArchive& Ar) {
     return Result;
 }
 
+//! Zeus adds a history type that stores only a numeric localization key.
+constexpr ETextHistoryType ZeusLocalizedHistory = static_cast<ETextHistoryType>(22);
+
 FText ReadTextHistory(FArchive& Ar, ETextHistoryType History, int32 Depth) {
     switch (History) {
     case ETextHistoryType::Base:
@@ -342,20 +356,22 @@ FText ReadTextHistory(FArchive& Ar, ETextHistoryType History, int32 Depth) {
     case ETextHistoryType::NamedFormat:
     case ETextHistoryType::OrderedFormat:
     case ETextHistoryType::ArgumentFormat: {
-        FText Format = ReadText(Ar, Depth + 1);
+        FString Formatted = ReadText(Ar, Depth + 1).ToString();
         const int32 Count = Ar.ReadCount(1);
         for (int32 i = 0; i < Count && !Ar.IsError(); i++) {
+            FFormatArgument Argument;
             if (History == ETextHistoryType::ArgumentFormat) {
-                ReadFormatArgumentData(Ar, Depth);
-                continue;
+                Argument = ReadFormatArgumentData(Ar, Depth);
+            } else {
+                if (History == ETextHistoryType::NamedFormat)
+                    Ar << Argument.Name;
+                else
+                    Argument.Name = FString(std::to_string(i));
+                Argument.Value = ReadFormatArgumentValue(Ar, Depth);
             }
-            if (History == ETextHistoryType::NamedFormat) {
-                FString Name;
-                Ar << Name;
-            }
-            ReadFormatArgumentValue(Ar, Depth);
+            Formatted = Formatted.Replace(FString("{") + Argument.Name + FString("}"), Argument.Value, ESearchCase::CaseSensitive);
         }
-        return FText::FromString(Format.ToString());
+        return FText::FromString(std::move(Formatted));
     }
     case ETextHistoryType::AsNumber:
     case ETextHistoryType::AsPercent:
@@ -413,6 +429,11 @@ FText ReadTextHistory(FArchive& Ar, ETextHistoryType History, int32 Depth) {
         return FText();
     }
     default:
+        if (History == ZeusLocalizedHistory && Ar.GetGame() == EGame::GAME_Zeus) {
+            uint64 Key = 0;
+            Ar << Key;
+            return FText::MakeLocalized(FString(), FString(), FString(std::to_string(Key)));
+        }
         return ReadCultureInvariantText(Ar);
     }
 }
@@ -428,7 +449,7 @@ FText ReadText(FArchive& Ar, int32 Depth) {
     int8 History = 0;
     Ar << Flags << History;
     FText Result = ReadTextHistory(Ar, static_cast<ETextHistoryType>(History), Depth);
-    if (Ar.GetGame() == EGame::GAME_Splitgate2)
+    if (Ar.GetGame() == EGame::GAME_Splitgate2 || Ar.GetGame() == EGame::GAME_Empulse)
         Ar.SkipBytes(4);
     Result.SetFlags(Flags);
     return Result;

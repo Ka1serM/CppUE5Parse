@@ -230,7 +230,7 @@ FArchive& operator<<(FArchive& Ar, FStaticMeshSection& Section) {
         Ar << Data;
         Section.CustomData = Data;
     }
-    if (Game >= EGame::GAME_UE4_26)
+    if (Game >= EGame::GAME_UE4_26 || Game == EGame::GAME_Back4Blood)
         Ar << Section.bVisibleInRayTracing;
     if (Game == EGame::GAME_Grounded || Game == EGame::GAME_Dauntless)
         Ar.SkipBytes(8);
@@ -928,7 +928,8 @@ void UStaticMesh::Serialize(FArchive& Ar) {
     else
         Ar << BodySetupObject;
     BodySetup = reinterpret_cast<UBodySetup*>(BodySetupObject);
-    if (Ar.UEVer() >= V4::STATIC_MESH_STORE_NAV_COLLISION && Game != EGame::GAME_GearsOfWar4 && Game != EGame::GAME_TEKKEN7) {
+    if (Ar.UEVer() >= V4::STATIC_MESH_STORE_NAV_COLLISION && Game != EGame::GAME_GearsOfWar4 && Game != EGame::GAME_TEKKEN7 && Game != EGame::GAME_Farlight84
+        && Game != EGame::GAME_GhostwireTokyo) {
         UObject* NavCollisionObject = nullptr;
         Ar << NavCollisionObject;
         NavCollision = Cast<UNavCollisionBase>(NavCollisionObject);

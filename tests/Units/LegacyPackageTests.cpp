@@ -152,3 +152,16 @@ TEST(legacySummaryReplacesNames) {
     REQUIRE(header->common.names.size() == 1);
     CHECK(header->common.names[0].getText() == "Replaced");
 }
+
+TEST(lineOfSightSummaryTag) {
+    CHECK(parseLegacyPackageHeader(writePackage({.tag = 0x180477E3}), "/Game/Test", EGame::GAME_UE4_26).has_value());
+}
+
+TEST(khazanSummaryIgnoresStoredUE4Version) {
+    auto header = parseLegacyPackageHeader(writePackage({}), "/Game/Test", EGame::GAME_TheFirstBerserkerKhazan);
+    REQUIRE(header.has_value());
+    CHECK(header->common.fileVersion.fileVersionUE4 == static_cast<std::int32_t>(ue5parse::EUnrealEngineObjectUE4Version::AUTOMATIC_VERSION));
+    auto standard = parseLegacyPackageHeader(writePackage({}), "/Game/Test", EGame::GAME_UE4_26);
+    REQUIRE(standard.has_value());
+    CHECK(standard->common.fileVersion.fileVersionUE4 == 522);
+}

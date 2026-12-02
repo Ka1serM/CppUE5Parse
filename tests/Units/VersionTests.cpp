@@ -101,7 +101,9 @@ TEST(gamePresetPackageVersions) {
     CHECK(getPackageFileVersion(EGame::GAME_UE5_0) == EUnrealEngineObjectUE5Version::LARGE_WORLD_COORDINATES);
     CHECK(getPackageFileVersion(EGame::GAME_TheFirstDescendant) == EUnrealEngineObjectUE5Version::PAYLOAD_TOC);
     CHECK(getPackageFileVersion(EGame::GAME_BlackMythWukong) == getPackageFileVersion(EGame::GAME_UE5_0));
-    CHECK(getPackageFileVersion(EGame::GAME_UE5_EA) == EUnrealEngineObjectUE5Version::PAYLOAD_TOC);
+    CHECK(getPackageFileVersion(EGame::GAME_UE5_EA).fileVersionUE4 == 522);
+    CHECK(getPackageFileVersion(EGame::GAME_UE5_EA).fileVersionUE5 == 0);
+    CHECK(getPackageFileVersion(EGame::GAME_TheMatrixAwakens) == getPackageFileVersion(EGame::GAME_UE5_EA));
     CHECK(getPackageFileVersion(EGame::GAME_UE5_1) == EUnrealEngineObjectUE5Version::ADD_SOFTOBJECTPATH_LIST);
     CHECK(getPackageFileVersion(EGame::GAME_UE5_1) >= EUnrealEngineObjectUE5Version::FSOFTOBJECTPATH_REMOVE_ASSET_PATH_FNAMES);
     CHECK(getPackageFileVersion(EGame::GAME_UE5_0) < EUnrealEngineObjectUE5Version::FSOFTOBJECTPATH_REMOVE_ASSET_PATH_FNAMES);
@@ -128,7 +130,7 @@ TEST(customGamePresets) {
     CHECK(EGame::GAME_WutheringWavesFastGeo > EGame::GAME_UE5_8);
     CHECK(EGame::GAME_WutheringWavesFastGeo < EGame::GAME_UE5_9);
     CHECK(EGame::GAME_BlackMythWukong > EGame::GAME_UE5_0);
-    CHECK(getPackageFileVersion(EGame::GAME_UE5_EA) == getPackageFileVersion(EGame::GAME_TheFirstDescendant));
+    CHECK(getPackageFileVersion(EGame::GAME_UE5_EA_Legacy) == getPackageFileVersion(EGame::GAME_UE5_EA));
     CHECK(getPackageFileVersion(EGame::GAME_ArkSurvivalEvolved) == getPackageFileVersion(EGame::GAME_UE4_5));
     CHECK(getPackageFileVersion(EGame::GAME_SeaOfThieves) == getPackageFileVersion(EGame::GAME_UE4_10));
 }

@@ -30,6 +30,15 @@ struct FLandscapeTexture2DMipMap {
 };
 
 UCLASS()
+class ULandscapeTextureMipEdgeOverrideFactory : public UTextureMipDataProviderFactory {
+    GENERATED_BODY()
+public:
+    TObjectPtr<UTexture2D> Texture = nullptr;
+
+    void Serialize(FArchive& Ar) override;
+};
+
+UCLASS()
 class ULandscapeTextureStorageProviderFactory : public UTextureAllMipDataProviderFactory {
     GENERATED_BODY()
 public:
