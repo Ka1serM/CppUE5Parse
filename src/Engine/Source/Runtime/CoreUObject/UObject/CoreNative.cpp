@@ -316,7 +316,7 @@ bool PerPlatformSerialize(FArchive& Ar, void* Data) {
     T& Value = *static_cast<T*>(Data);
     bool bCooked = false;
     Ar << bCooked << Value.Default;
-    if (!bCooked && Ar.GetGame() >= EGame::GAME_UE5_8) {
+    if (!bCooked && (Ar.GetGame() >= EGame::GAME_UE5_8 || Ar.IsFilterEditorOnly())) {
         int32 Count = Ar.ReadCount(8);
         for (int32 i = 0; i < Count && !Ar.IsError(); i++) {
             FName Platform;
