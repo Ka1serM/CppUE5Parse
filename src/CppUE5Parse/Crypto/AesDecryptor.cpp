@@ -18,7 +18,7 @@
 #include "CppUE5Parse/GameTypes/MindsEye/MindsEyeAes.h"
 #include "CppUE5Parse/GameTypes/UnchartedWatersOrigin/UnchartedWatersOriginAes.h"
 #include "CppUE5Parse/GameTypes/AssaultFireFuture/AssaultFireFutureAes.h"
-#include "CppUE5Parse/GameTypes/ArcRaiders/ArcRaidersAes.h"
+#include "CppUE5Parse/GameTypes/Embark/EmbarkAes.h"
 #include "CppUE5Parse/GameTypes/ArenaBreakoutInfinite/ArenaBreakoutInfiniteAes.h"
 #include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
 
@@ -88,6 +88,8 @@ bool hasGameDecryption(EGame game) {
     case EGame::GAME_UnchartedWatersOrigin:
     case EGame::GAME_AssaultFireFuture:
     case EGame::GAME_ArcRaiders:
+    case EGame::GAME_TheFinals:
+    case EGame::GAME_TheFinalsTencent:
     case EGame::GAME_Rennsport:
     case EGame::GAME_ArenaBreakoutInfinite:
     case EGame::GAME_eBaseballProSpirit:
@@ -341,7 +343,9 @@ Result<void> AesDecryptor::decryptGame(const DecryptRequest& request, std::size_
         decryptAssaultFireFuture(data);
         return {};
     case EGame::GAME_ArcRaiders:
-        decryptArcRaiders(data, keys[keyIndex], isIndexPart(request.part));
+    case EGame::GAME_TheFinals:
+    case EGame::GAME_TheFinalsTencent:
+        decryptEmbark(data, keys[keyIndex], isIndexPart(request.part));
         return {};
     case EGame::GAME_ArenaBreakoutInfinite:
         decryptArenaBreakoutInfinite(data, keys[keyIndex], isIndexPart(request.part));

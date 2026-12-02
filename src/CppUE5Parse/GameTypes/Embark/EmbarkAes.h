@@ -7,6 +7,6 @@
 
 namespace ue5parse {
 
-void decryptArcRaiders(std::span<std::byte> data, const AesKey& key, bool isIndex);
+void decryptEmbark(std::span<std::byte> data, const AesKey& key, bool isIndex);
 
 }

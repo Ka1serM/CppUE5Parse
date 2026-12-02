@@ -1,4 +1,4 @@
-#include "CppUE5Parse/GameTypes/ArcRaiders/ArcRaidersAes.h"
+#include "CppUE5Parse/GameTypes/Embark/EmbarkAes.h"
 
 #include <array>
 #include <bit>
@@ -41,7 +41,7 @@ void unmaskIndex(std::span<std::byte> data, const AesKey& key) {
 
 }
 
-void decryptArcRaiders(std::span<std::byte> data, const AesKey& key, bool isIndex) {
+void decryptEmbark(std::span<std::byte> data, const AesKey& key, bool isIndex) {
     if (isIndex)
         unmaskIndex(data, key);
     decryptAesEcb(key, data);
