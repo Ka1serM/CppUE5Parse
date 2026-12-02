@@ -44,9 +44,11 @@ struct FooterLayout {
 
 //! 4.22 wrote pak version 8 with four method names and a uint8 method index per entry; 4.23 and 4.24 kept version 8 with five names and a uint32.
 constexpr FooterLayout footerLayouts[] = {
+    {FPakInfo::serializedSize + 4 + 1 + 3 * 12, EPakFileVersion::EncryptionMethod, EPakFileVersion::EncryptionMethod, FPakInfo::maxMethods},
+    {FPakInfo::serializedSize + 4, EPakFileVersion::PakchunkIndex, EPakFileVersion::PakchunkIndex, FPakInfo::maxMethods},
     {FPakInfo::serializedSize + 1, EPakFileVersion::FrozenIndex, EPakFileVersion::FrozenIndex, FPakInfo::maxMethods},
     {FPakInfo::serializedSize, EPakFileVersion::FNameBasedCompressionMethod, EPakFileVersion::FNameBasedCompressionMethod, FPakInfo::maxMethods},
-    {FPakInfo::serializedSize, EPakFileVersion::PathHashIndex, EPakFileVersion::Utf8PakDirectory, FPakInfo::maxMethods},
+    {FPakInfo::serializedSize, EPakFileVersion::PathHashIndex, EPakFileVersion::SortedDirectoryIndex, FPakInfo::maxMethods},
     {FPakInfo::serializedSize - FPakInfo::methodNameLength, EPakFileVersion::FNameBasedCompressionMethod, EPakFileVersion::FNameBasedCompressionMethod,
      FPakInfo::maxMethods - 1, true},
     {61, EPakFileVersion::EncryptionKeyGuid, EPakFileVersion::EncryptionKeyGuid, 0},
@@ -550,10 +552,20 @@ Result<FPakInfo> parsePakInfo(std::span<const std::byte> tail, EGame game) {
     reader.skip(20);
     bool frozenIndex = info.version == EPakFileVersion::FrozenIndex && reader.read<std::uint8_t>() != 0;
     std::span<const std::byte> names = reader.readBytes(FPakInfo::methodNameLength * layout->methodCount);
+    if (info.version >= EPakFileVersion::PakchunkIndex && game >= EGame::GAME_UE6_0)
+        info.pakchunkIndex = reader.read<std::int32_t>();
+    if (info.version >= EPakFileVersion::EncryptionMethod && game >= EGame::GAME_UE6_0) {
+        info.encryptionMethod = static_cast<EncryptionMethod>(reader.read<std::uint8_t>());
+        info.indexIv = reader.read<EncryptionIv>();
+        info.pathHashIndexIv = reader.read<EncryptionIv>();
+        info.fullDirectoryIndexIv = reader.read<EncryptionIv>();
+    }
     if (reader.hasFailed())
         return std::unexpected(reader.getError());
     if (frozenIndex)
         return fail(ErrorCode::UnsupportedVersion, "parsePakInfo.frozenIndex");
+    if (info.encryptionMethod != EncryptionMethod::AesEcb && info.encryptionMethod != EncryptionMethod::AesCtr)
+        return fail(ErrorCode::UnsupportedVersion, "parsePakInfo.encryptionMethod");
     if (indexOffset < 0 || indexSize < 0 || static_cast<std::uint64_t>(indexOffset) >= maxOffset || static_cast<std::uint64_t>(indexSize) >= maxOffset)
         return fail(ErrorCode::InvalidData, "parsePakInfo.index");
     info.indexOffset = static_cast<std::uint64_t>(indexOffset);
@@ -576,7 +588,7 @@ Result<FPakInfo> parsePakInfo(std::span<const std::byte> tail, EGame game) {
 Result<FPakInfo> readPakInfo(const FileSource& file, EGame game, std::span<const std::byte> publicKeyPem) {
     std::uint64_t size = file.getSize();
     std::byte tail[maxGameFooterSize];
-    std::size_t tailLimit = FPakInfo::serializedSize + 1;
+    std::size_t tailLimit = footerLayouts[0].size;
     if (isCustomGame(game))
         tailLimit = game == EGame::GAME_KartRiderDrift || game == EGame::GAME_InZOI ? sizeKartRiderDrift
                     : game == EGame::GAME_DuneAwakening                            ? sizeDuneAwakening
@@ -608,7 +620,7 @@ Result<FPakInfo> readPakInfo(const FileSource& file, EGame game, std::span<const
     }
     if (info->indexOffset + info->indexSize > size)
         return fail(ErrorCode::InvalidData, "readPakInfo.index");
-    if (info->encryptedIndex && info->indexSize % aesBlock != 0)
+    if (info->encryptedIndex && info->encryptionMethod != EncryptionMethod::AesCtr && info->indexSize % aesBlock != 0)
         return fail(ErrorCode::InvalidData, "readPakInfo.indexSize");
     return info;
 }
@@ -672,11 +684,14 @@ Result<std::uint32_t> decodePakEntry(std::span<const std::byte> encoded, std::si
     entry.uncompressedSize = (value & (1u << 30)) != 0 ? reader.read<std::uint32_t>() : reader.read<std::uint64_t>();
     if (wutheringWaves)
         std::swap(entry.offset, entry.uncompressedSize);
+    entry.encrypted = (value & (1u << 22)) != 0;
+    EncryptionIv iv{};
+    if (info.encryptionMethod == EncryptionMethod::AesCtr && entry.encrypted)
+        iv = reader.read<EncryptionIv>();
     if (entry.compressionMethodIndex != 0)
         entry.size = (value & (1u << 29)) != 0 ? reader.read<std::uint32_t>() : reader.read<std::uint64_t>();
     else
         entry.size = entry.uncompressedSize;
-    entry.encrypted = (value & (1u << 22)) != 0;
     if (reader.hasFailed())
         return std::unexpected(reader.getError());
     if (entry.compressionMethodIndex >= info.methodCount)
@@ -692,6 +707,7 @@ Result<std::uint32_t> decodePakEntry(std::span<const std::byte> encoded, std::si
 
     entry.firstBlock = static_cast<std::uint32_t>(out.blocks.size());
     std::uint64_t start = entry.offset + entry.getHeaderSize(info);
+    bool ctr = info.encryptionMethod == EncryptionMethod::AesCtr;
     if (blockCount == 1 && !entry.encrypted) {
         out.blocks.push_back({start, start + entry.size});
     } else {
@@ -707,6 +723,8 @@ Result<std::uint32_t> decodePakEntry(std::span<const std::byte> encoded, std::si
         }
     }
     out.entries.push_back(entry);
+    if (ctr)
+        out.ivs.push_back(iv);
     return static_cast<std::uint32_t>(out.entries.size() - 1);
 }
 
@@ -992,6 +1010,13 @@ Result<PakPrimaryIndex> parsePakPrimaryIndex(std::span<const std::byte> index, c
         if (!entry)
             return std::unexpected(entry.error());
     }
+    if (info.encryptionMethod == EncryptionMethod::AesCtr) {
+        primary.nonEncoded.ivs.resize(nonEncodedCount);
+        for (EncryptionIv& iv : primary.nonEncoded.ivs)
+            iv = reader.read<EncryptionIv>();
+        if (reader.hasFailed())
+            return std::unexpected(reader.getError());
+    }
     return primary;
 }
 
@@ -1028,7 +1053,7 @@ void transformStored(EGame game, std::span<std::byte> data) {
 
 }
 
-Result<void> PakFile::decrypt(std::uint64_t position, std::span<std::byte> raw, std::uint64_t streamStart) const {
+Result<void> PakFile::decrypt(const FPakEntry& entry, std::uint64_t position, std::span<std::byte> raw, std::uint64_t streamStart) const {
     if (decryptor == nullptr)
         return fail(ErrorCode::MissingKey, "PakFile.decryptor", position);
     DecryptRequest request;
@@ -1042,7 +1067,14 @@ Result<void> PakFile::decrypt(std::uint64_t position, std::span<std::byte> raw, 
     }
     request.data = raw;
     request.keyGuid = info.encryptionKeyGuid;
-    request.method = EncryptionMethod::AesEcb;
+    request.method = info.encryptionMethod;
+    if (info.encryptionMethod == EncryptionMethod::AesCtr) {
+        std::size_t index = static_cast<std::size_t>(&entry - entries.entries.data());
+        if (index >= entries.ivs.size())
+            return fail(ErrorCode::InvalidData, "PakFile.decrypt.iv", position);
+        request.iv = entries.ivs[index];
+        request.ctrOffset = position - streamStart;
+    }
     request.part = EncryptedPart::PakEntry;
     request.offset = position;
     request.game = info.game;
@@ -1109,7 +1141,7 @@ public:
             std::span<std::byte> encrypted = stored;
             if (!encryptedSizes.empty())
                 encrypted = stored.first(std::min<std::size_t>(encryptedSizes[index], stored.size()));
-            Result<void> decrypted = encrypted.empty() ? Result<void>{} : pak.decrypt(blocks[index].start, encrypted, blocks.front().start);
+            Result<void> decrypted = encrypted.empty() ? Result<void>{} : pak.decrypt(entry, blocks[index].start, encrypted, blocks.front().start);
             if (!decrypted)
                 return decrypted;
         }
@@ -1237,7 +1269,7 @@ Result<void> PakFile::readProSpiStored(const FPakEntry& entry, std::uint64_t dat
     Result<void> read = file->read(dataStart, stored);
     if (!read)
         return read;
-    Result<void> decrypted = decrypt(dataStart, stored, dataStart);
+    Result<void> decrypted = decrypt(entry, dataStart, stored, dataStart);
     if (!decrypted)
         return decrypted;
     std::memcpy(output.data(), raw.data() + offset, output.size());
@@ -1279,7 +1311,7 @@ Result<void> PakFile::readStored(std::size_t entryIndex, std::uint64_t offset, s
             encrypted = {};
         else if (end > entry.encryptedLimit)
             encrypted = stored.first(static_cast<std::size_t>(entry.encryptedLimit - first));
-        Result<void> decrypted = encrypted.empty() ? Result<void>{} : decrypt(dataStart + first, encrypted, dataStart);
+        Result<void> decrypted = encrypted.empty() ? Result<void>{} : decrypt(entry, dataStart + first, encrypted, dataStart);
         if (!decrypted)
             return decrypted;
         std::memcpy(output.data(), raw.data() + (offset - first), output.size());

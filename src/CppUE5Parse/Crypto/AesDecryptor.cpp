@@ -387,17 +387,20 @@ Result<void> AesDecryptor::decrypt(const DecryptRequest& request) const noexcept
         unsigned char counter[blockSize];
         unsigned char stream[blockSize];
         std::memcpy(counter, request.iv.data(), 12);
-        std::uint32_t block = 0;
-        for (std::size_t offset = 0; offset < size; offset += blockSize) {
+        std::uint64_t position = request.ctrOffset;
+        for (std::size_t offset = 0; offset < size;) {
+            std::uint32_t block = static_cast<std::uint32_t>(position / blockSize);
+            std::size_t skip = static_cast<std::size_t>(position % blockSize);
             counter[12] = static_cast<unsigned char>(block >> 24);
             counter[13] = static_cast<unsigned char>(block >> 16);
             counter[14] = static_cast<unsigned char>(block >> 8);
             counter[15] = static_cast<unsigned char>(block);
             mbedtls_aes_crypt_ecb(const_cast<mbedtls_aes_context*>(&context), MBEDTLS_AES_ENCRYPT, counter, stream);
-            std::size_t count = size - offset < blockSize ? size - offset : blockSize;
+            std::size_t count = std::min(blockSize - skip, size - offset);
             for (std::size_t i = 0; i < count; i++)
-                data[offset + i] ^= stream[i];
-            block++;
+                data[offset + i] ^= stream[skip + i];
+            offset += count;
+            position += count;
         }
         return {};
     }

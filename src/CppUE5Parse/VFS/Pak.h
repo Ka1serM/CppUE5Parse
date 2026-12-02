@@ -32,7 +32,12 @@ enum class EPakFileVersion : std::int32_t {
     PathHashIndex = 10,
     Fnv64BugFix = 11,
     Utf8PakDirectory = 12,
+    SortedDirectoryIndex = 13,
+    PakchunkIndex = 14,
+    EncryptionMethod = 15,
 };
+
+using EncryptionIv = std::array<std::byte, 12>;
 
 struct FPakInfo {
     static constexpr std::uint32_t magic = 0x5A6F12E1;
@@ -54,6 +59,12 @@ struct FPakInfo {
     std::uint32_t methodIndexBase = 0;
     std::array<std::byte, 28> customEncryptionData{};
     std::uint32_t customEncryptionDataSize = 0;
+    //! UE6 pak versions 14 and 15 store the chunk index, the encryption method and the IVs of the indexes in the footer.
+    std::int32_t pakchunkIndex = -1;
+    EncryptionMethod encryptionMethod = EncryptionMethod::AesEcb;
+    EncryptionIv indexIv{};
+    EncryptionIv pathHashIndexIv{};
+    EncryptionIv fullDirectoryIndexIv{};
 
     std::string_view getMethodName(std::size_t index) const;
 };
@@ -87,6 +98,8 @@ struct FPakEntry {
 struct PakEntries {
     std::vector<FPakEntry> entries;
     std::vector<FPakCompressedBlock> blocks;
+    //! AES-CTR paks only: the IV of each entry, in entry order.
+    std::vector<EncryptionIv> ivs;
 };
 
 Result<std::uint32_t> decodePakEntry(std::span<const std::byte> encoded, std::size_t offset, const FPakInfo& info, PakEntries& out);
@@ -133,7 +146,7 @@ private:
     Result<void> readProSpiStored(const FPakEntry& entry, std::uint64_t dataStart, std::uint64_t offset, std::span<std::byte> output) const;
     Result<std::vector<std::byte>> readTransformed(std::size_t entryIndex, std::stop_token stop) const;
     Result<void> readArenaBreakoutInfinite(std::size_t entryIndex, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop) const;
-    Result<void> decrypt(std::uint64_t position, std::span<std::byte> raw, std::uint64_t streamStart) const;
+    Result<void> decrypt(const FPakEntry& entry, std::uint64_t position, std::span<std::byte> raw, std::uint64_t streamStart) const;
 
     FPakInfo info;
     PakEntries entries;

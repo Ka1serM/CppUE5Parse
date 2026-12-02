@@ -358,3 +358,20 @@ TEST(proSpiCiphersMatchCue4Parse) {
     for (const ProSpiVector& vector : proSpiVectors)
         CHECK(decryptProSpiVector(vector));
 }
+
+TEST(aesCtrStartsAtStreamOffset) {
+    KeyRing ring;
+    ring.add(FGuid{}, makeKey());
+    AesDecryptor decryptor(ring);
+    std::array<std::byte, 64> whole{};
+    DecryptRequest request;
+    request.method = ue5parse::EncryptionMethod::AesCtr;
+    request.iv[0] = std::byte{0x5A};
+    request.data = whole;
+    REQUIRE(decryptor.decrypt(request));
+    std::array<std::byte, 35> part{};
+    request.data = part;
+    request.ctrOffset = 5;
+    REQUIRE(decryptor.decrypt(request));
+    CHECK(std::memcmp(part.data(), whole.data() + 5, part.size()) == 0);
+}

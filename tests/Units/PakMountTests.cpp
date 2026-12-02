@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "CppUE5Parse/Crypto/Decryptor.h"
 #include "CppUE5Parse/GameTypes/NevernessToEverness/NevernessToEvernessIni.h"
 #include "CppUE5Parse/GameTypes/Snowbreak/SnowbreakLua.h"
 #include "CppUE5Parse/GameTypes/Strinova/StrinovaLua.h"
@@ -122,11 +123,12 @@ void writeGameForPeaceFooter(Bytes& pak, std::uint64_t indexOffset, std::uint64_
     pak.put<std::uint64_t>(indexOffset ^ 0xD74AF37FAA6B020D);
 }
 
-std::map<std::string, std::vector<std::byte>> readAllFiles(std::vector<std::byte> pak, EGame game) {
+std::map<std::string, std::vector<std::byte>> readAllFiles(std::vector<std::byte> pak, EGame game,
+                                                           std::unique_ptr<ue5parse::Decryptor> decryptor = nullptr) {
     std::map<std::string, std::vector<std::byte>> out;
     std::vector<std::unique_ptr<ue5parse::FileSource>> sources;
     sources.push_back(std::make_unique<MemorySource>("Test_P.pak", std::move(pak)));
-    auto set = ue5parse::readArchives(std::move(sources), nullptr, nullptr, game);
+    auto set = ue5parse::readArchives(std::move(sources), std::move(decryptor), nullptr, game);
     if (!set || set->archives.size() != 1)
         return out;
     ue5parse::FileSystem system(std::move(*set));
@@ -169,14 +171,30 @@ void addEncodedFile(Bytes& pak, Bytes& encoded, std::string_view content) {
     encoded.put(static_cast<std::uint32_t>(content.size()));
 }
 
-void writeStandardFooter(Bytes& pak, std::uint64_t indexOffset, std::uint64_t indexSize) {
+void writeStandardFooter(Bytes& pak, std::uint64_t indexOffset, std::uint64_t indexSize, std::int32_t version = 11, bool encryptedIndex = false) {
     pak.fill(16, 0);
-    pak.put<std::uint8_t>(0);
+    pak.put<std::uint8_t>(encryptedIndex ? 1 : 0);
     pak.put<std::uint32_t>(0x5A6F12E1);
-    pak.put<std::int32_t>(11);
+    pak.put<std::int32_t>(version);
     pak.put(indexOffset);
     pak.put(indexSize);
     pak.fill(20 + 32 * 5, 0);
+}
+
+//! A primary index with a directory index and no path hash index.
+void writePrimaryIndex(Bytes& out, std::string_view mountPoint, std::int32_t count, std::uint64_t directoryOffset, std::uint64_t directorySize,
+                       std::span<const std::byte> encoded) {
+    out.string(mountPoint);
+    out.put(count);
+    out.put<std::uint64_t>(0);
+    out.put<std::uint32_t>(0);
+    out.put<std::uint32_t>(1);
+    out.put(directoryOffset);
+    out.put(directorySize);
+    out.fill(20, 0);
+    out.put<std::int32_t>(static_cast<std::int32_t>(encoded.size()));
+    out.append(encoded);
+    out.put<std::int32_t>(0);
 }
 
 void putXorString(Bytes& out, std::string_view text, std::uint8_t key) {
@@ -361,4 +379,109 @@ TEST(nevernessToEvernessIniDecryptsLines) {
     CHECK(*blank == toBytes(" \r\n"));
 
     CHECK(!ue5parse::decryptNevernessToEvernessIni(toBytes("AAAAAAAAAAAAAAAAAAAAAA==\n")).has_value());
+}
+
+TEST(sortedDirectoryIndexReadsFlatNames) {
+    Bytes pak;
+    Bytes encoded;
+    addEncodedFile(pak, encoded, "alpha");
+    addEncodedFile(pak, encoded, "bravo");
+    Bytes directory;
+    directory.put<std::int32_t>(0x50464451);
+    directory.put<std::int32_t>(2);
+    directory.put<std::int32_t>(3);
+    directory.put<std::int32_t>(1);
+    directory.put<std::int32_t>(4 + 4 + 1 + 4 + 4 + 5);
+    directory.put<std::int32_t>(15);
+    directory.put<std::int32_t>(1);
+    directory.put<std::int32_t>(0);
+    directory.put<std::uint64_t>(0x1234);
+    directory.put<std::int32_t>(0);
+    directory.fill(3 * 4, 0);
+    for (std::int32_t start : {0, 1, 3})
+        directory.put(start);
+    for (std::int32_t offset : {0, 5, 10, 15})
+        directory.put(offset);
+    for (std::int32_t location : {0, 12, INT32_MIN})
+        directory.put(location);
+    directory.put<std::int32_t>(0);
+    directory.put<std::int32_t>(1);
+    directory.append(toBytes("/"));
+    directory.put<std::int32_t>(1);
+    directory.put<std::int32_t>(5);
+    directory.append(toBytes("Maps/"));
+    directory.append(toBytes("a.txtb.txtc.txt"));
+    std::uint64_t directoryOffset = pak.data.size();
+    pak.append(directory.data);
+    std::uint64_t indexOffset = pak.data.size();
+    writePrimaryIndex(pak, "../../../Game/", 2, directoryOffset, directory.data.size(), encoded.data);
+    writeStandardFooter(pak, indexOffset, pak.data.size() - indexOffset, 13);
+
+    auto files = readAllFiles(std::move(pak.data), EGame::GAME_UE5_7);
+    REQUIRE(files.size() == 2);
+    CHECK(files["Game/a.txt"] == toBytes("alpha"));
+    CHECK(files["Game/Maps/b.txt"] == toBytes("bravo"));
+}
+
+TEST(aesCtrPakDecryptsIndexesAndEntries) {
+    ue5parse::AesKey key{};
+    for (std::size_t i = 0; i < key.size(); i++)
+        key[i] = static_cast<std::byte>(i * 5 + 1);
+    ue5parse::KeyRing ring;
+    ring.add(ue5parse::FGuid{}, key);
+    ue5parse::AesDecryptor cipher(ring);
+    auto crypt = [&](std::span<std::byte> data, std::uint8_t ivByte) {
+        ue5parse::DecryptRequest request;
+        request.method = ue5parse::EncryptionMethod::AesCtr;
+        request.iv.fill(std::byte{ivByte});
+        request.data = data;
+        return static_cast<bool>(cipher.decrypt(request));
+    };
+
+    Bytes pak;
+    std::string_view content = "encrypted with counters";
+    std::uint32_t offset = static_cast<std::uint32_t>(pak.data.size());
+    pak.fill(53, 0);
+    std::vector<std::byte> stored = toBytes(content);
+    stored.resize(32, std::byte{0});
+    REQUIRE(crypt(stored, 0x31));
+    pak.append(stored);
+    Bytes encoded;
+    encoded.put<std::uint32_t>((1u << 31) | (1u << 30) | (1u << 29) | (1u << 22));
+    encoded.put(offset);
+    encoded.put(static_cast<std::uint32_t>(content.size()));
+    encoded.fill(12, 0x31);
+
+    Bytes directory;
+    directory.put<std::int32_t>(1);
+    directory.string("/");
+    directory.put<std::int32_t>(1);
+    std::string_view name = "secret.txt";
+    directory.put<std::int32_t>(static_cast<std::int32_t>(name.size()));
+    directory.append(std::as_bytes(std::span(name)));
+    directory.put<std::int32_t>(0);
+    REQUIRE(crypt(directory.data, 0x22));
+    std::uint64_t directoryOffset = pak.data.size();
+    pak.append(directory.data);
+    Bytes primary;
+    writePrimaryIndex(primary, "../../../Game/", 1, directoryOffset, directory.data.size(), encoded.data);
+    REQUIRE(crypt(primary.data, 0x11));
+    std::uint64_t indexOffset = pak.data.size();
+    pak.append(primary.data);
+    pak.fill(16, 0);
+    pak.put<std::uint8_t>(1);
+    pak.put<std::uint32_t>(0x5A6F12E1);
+    pak.put<std::int32_t>(15);
+    pak.put(indexOffset);
+    pak.put<std::uint64_t>(primary.data.size());
+    pak.fill(20 + 32 * 5, 0);
+    pak.put<std::int32_t>(7);
+    pak.put<std::uint8_t>(2);
+    pak.fill(12, 0x11);
+    pak.fill(12, 0x00);
+    pak.fill(12, 0x22);
+
+    auto files = readAllFiles(std::move(pak.data), EGame::GAME_UE6_0, std::make_unique<ue5parse::AesDecryptor>(ring));
+    REQUIRE(files.size() == 1);
+    CHECK(files["Game/secret.txt"] == toBytes(content));
 }

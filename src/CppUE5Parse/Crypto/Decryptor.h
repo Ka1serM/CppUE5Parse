@@ -23,6 +23,8 @@ struct DecryptRequest {
     FGuid keyGuid;
     EncryptionMethod method = EncryptionMethod::AesEcb;
     std::array<std::byte, 12> iv{};
+    //! Where the data starts in its AES-CTR stream, in bytes.
+    std::uint64_t ctrOffset = 0;
     EncryptedPart part = EncryptedPart::CompressionBlock;
     std::uint64_t containerId = 0;
     std::uint64_t offset = 0;

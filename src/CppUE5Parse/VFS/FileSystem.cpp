@@ -62,10 +62,13 @@ std::int64_t getReadOrder(std::string_view name) {
     return order + 100 * version;
 }
 
-std::string_view normalizeMountPoint(std::string_view mountPoint) {
+std::string_view normalizeMountPoint(std::string_view mountPoint, EGame game) {
     std::string_view prefix = "../../..";
     std::size_t found = mountPoint.find(prefix);
     bool bad = found != 0;
+    //! UE6 can mount an archive without the relative root; CUE4Parse keeps that mount point as it is.
+    if (bad && game >= EGame::GAME_UE6_0)
+        return mountPoint.starts_with('/') ? mountPoint.substr(1) : mountPoint;
     if (found != std::string_view::npos)
         mountPoint.remove_prefix(found + prefix.size());
     if (mountPoint.empty() || mountPoint[0] != '/' || (mountPoint.size() > 1 && mountPoint[1] == '.'))
@@ -159,7 +162,7 @@ private:
     ankerl::unordered_dense::map<std::uint64_t, std::uint32_t> byHash;
 };
 
-//! Need for Speed Mobile keeps the part of each full path after the first "../../../", as CUE4Parse does.
+//! Need for Speed Mobile and UE6 keep the part of each full path after the first "../../../", as CUE4Parse does.
 Result<void> parseNeedForSpeedMobileDirectoryIndex(std::string_view mountPoint, std::span<const FIoDirectoryIndexEntry> directories,
                                                    std::span<const FIoFileIndexEntry> files, std::span<const std::string_view> strings,
                                                    std::size_t chunkCount, Arena& storage, DirectoryTree& tree) {
@@ -222,7 +225,7 @@ Result<void> parseNeedForSpeedMobileDirectoryIndex(std::string_view mountPoint, 
 
 Result<void> parseDirectoryIndex(std::span<const std::byte> stored, std::size_t chunkCount, EGame game, Arena& storage, DirectoryTree& tree) {
     ByteReader reader{stored};
-    tree.mountPoint = normalizeMountPoint(storage.copy(readUtf8String(reader, storage)));
+    tree.mountPoint = normalizeMountPoint(storage.copy(readUtf8String(reader, storage)), game);
     std::vector<FIoDirectoryIndexEntry> directories(reader.readCount(sizeof(FIoDirectoryIndexEntry)));
     reader.readInto(std::span(directories));
     std::vector<FIoFileIndexEntry> files(reader.readCount(sizeof(FIoFileIndexEntry)));
@@ -238,7 +241,7 @@ Result<void> parseDirectoryIndex(std::span<const std::byte> stored, std::size_t 
         stringHashes[i] = hashName(strings[i]);
     if (directories.empty())
         return {};
-    if (game == EGame::GAME_NeedForSpeedMobile)
+    if (game == EGame::GAME_NeedForSpeedMobile || game >= EGame::GAME_UE6_0)
         return parseNeedForSpeedMobileDirectoryIndex(tree.mountPoint, directories, files, strings, chunkCount, storage, tree);
 
     auto getString = [&](std::uint32_t name, std::string_view& text) {
@@ -414,6 +417,8 @@ Result<std::uint32_t> copyNonEncodedEntry(const PakPrimaryIndex& primary, std::i
     copy.firstBlock = static_cast<std::uint32_t>(entries.blocks.size());
     entries.blocks.insert(entries.blocks.end(), blocks.begin(), blocks.end());
     entries.entries.push_back(copy);
+    if (!primary.nonEncoded.ivs.empty())
+        entries.ivs.push_back(primary.nonEncoded.ivs[nonEncoded]);
     return static_cast<std::uint32_t>(entries.entries.size() - 1);
 }
 
@@ -443,8 +448,92 @@ Result<void> addCrystalOfAtlanHashedFiles(ByteReader& reader, const FPakInfo& in
     return reader.getResult();
 }
 
+constexpr std::int32_t flatDirectoryIndexMagic = 0x50464451;
+
+//! Pak version 13 can store the directory index flat: path hashes, front-coded directory names, then the file names and locations by directory.
+Result<void> parseFlatPakDirectoryIndex(std::span<const std::byte> index, const FPakInfo& info, const PakPrimaryIndex& primary, Arena& storage,
+                                        DirectoryTree& tree, PakEntries& entries) {
+    ByteReader reader{index};
+    reader.skip(4);
+    std::int32_t directoryCount = reader.read<std::int32_t>();
+    std::int32_t fileCount = reader.read<std::int32_t>();
+    std::int32_t restartInterval = reader.read<std::int32_t>();
+    std::int32_t directoryBlobSize = reader.read<std::int32_t>();
+    std::int32_t fileBlobSize = reader.read<std::int32_t>();
+    std::int32_t hashCount = reader.read<std::int32_t>();
+    reader.skip(4);
+    if (reader.hasFailed())
+        return std::unexpected(reader.getError());
+    if (directoryCount < 0 || fileCount < 0 || restartInterval <= 0 || directoryBlobSize < 0 || fileBlobSize < 0 || hashCount < 0)
+        return fail(ErrorCode::InvalidData, "parseFlatPakDirectoryIndex.header");
+    std::size_t anchorCount = (static_cast<std::size_t>(directoryCount) + static_cast<std::size_t>(restartInterval) - 1) / static_cast<std::size_t>(restartInterval);
+    reader.skip(static_cast<std::size_t>(hashCount) * (8 + 4) + (anchorCount + 1) * 4);
+    if (reader.hasFailed() || reader.getRemaining() / 4 < static_cast<std::size_t>(directoryCount) + 2 * static_cast<std::size_t>(fileCount) + 2)
+        return fail(ErrorCode::InvalidData, "parseFlatPakDirectoryIndex.size");
+    std::vector<std::int32_t> directoryFileStart(static_cast<std::size_t>(directoryCount) + 1);
+    std::vector<std::int32_t> nameOffsets(static_cast<std::size_t>(fileCount) + 1);
+    std::vector<std::int32_t> locations(static_cast<std::size_t>(fileCount));
+    reader.readInto(std::span(directoryFileStart));
+    reader.readInto(std::span(nameOffsets));
+    reader.readInto(std::span(locations));
+    ByteReader directoryNames{reader.readBytes(static_cast<std::size_t>(directoryBlobSize))};
+    std::span<const std::byte> fileNames = reader.readBytes(static_cast<std::size_t>(fileBlobSize));
+    if (reader.hasFailed())
+        return std::unexpected(reader.getError());
+
+    bool trim = !tree.mountPoint.empty() && tree.mountPoint.back() == '/';
+    bool partial = needsEntryPath(info.game);
+    DirectoryBuilder builder(tree, storage);
+    std::string directoryName;
+    for (std::int32_t i = 0; i < directoryCount; i++) {
+        std::int32_t shared = directoryNames.read<std::int32_t>();
+        std::int32_t suffixSize = directoryNames.read<std::int32_t>();
+        if (directoryNames.hasFailed() || shared < 0 || suffixSize < 0 || static_cast<std::size_t>(shared) > directoryName.size())
+            return fail(ErrorCode::InvalidData, "parseFlatPakDirectoryIndex.directory", static_cast<std::uint64_t>(i));
+        std::span<const std::byte> suffix = directoryNames.readBytes(static_cast<std::size_t>(suffixSize));
+        if (directoryNames.hasFailed())
+            return std::unexpected(directoryNames.getError());
+        directoryName.resize(static_cast<std::size_t>(shared));
+        directoryName.append(reinterpret_cast<const char*>(suffix.data()), suffix.size());
+        std::string_view kept = directoryName;
+        if (trim && kept.starts_with('/'))
+            kept.remove_prefix(1);
+        std::uint32_t directory = builder.add(kept);
+        std::int32_t first = directoryFileStart[static_cast<std::size_t>(i)];
+        std::int32_t last = directoryFileStart[static_cast<std::size_t>(i) + 1];
+        if (first < 0 || last < first || last > fileCount)
+            return fail(ErrorCode::InvalidData, "parseFlatPakDirectoryIndex.files", static_cast<std::uint64_t>(i));
+        for (std::int32_t file = first; file < last; file++) {
+            std::int32_t location = locations[static_cast<std::size_t>(file)];
+            if (location == INT32_MIN)
+                continue;
+            std::int32_t nameStart = nameOffsets[static_cast<std::size_t>(file)];
+            std::int32_t nameEnd = nameOffsets[static_cast<std::size_t>(file) + 1];
+            if (nameStart < 0 || nameEnd < nameStart || nameEnd > fileBlobSize)
+                return fail(ErrorCode::InvalidData, "parseFlatPakDirectoryIndex.name", static_cast<std::uint64_t>(file));
+            std::string_view name{reinterpret_cast<const char*>(fileNames.data()) + nameStart, static_cast<std::size_t>(nameEnd - nameStart)};
+            Result<std::uint32_t> entry = location >= 0 ? decodePakEntry(primary.encodedEntries, static_cast<std::size_t>(location), info, entries)
+                                                        : copyNonEncodedEntry(primary, location, entries);
+            if (!entry)
+                return std::unexpected(entry.error());
+            if (partial)
+                applyEntryPath(info, std::string(tree.mountPoint).append(kept).append(name), entries.entries[*entry]);
+            Result<void> added = builder.addFile(directory, name, *entry);
+            if (!added)
+                return added;
+        }
+    }
+    tree.fileNames.shrink_to_fit();
+    return {};
+}
+
 Result<void> parsePakDirectoryIndex(std::span<const std::byte> index, const FPakInfo& info, const PakPrimaryIndex& primary, Arena& storage, DirectoryTree& tree,
                                     PakEntries& entries) {
+    std::int32_t magic = 0;
+    if (index.size() >= sizeof(magic))
+        std::memcpy(&magic, index.data(), sizeof(magic));
+    if (info.version >= EPakFileVersion::SortedDirectoryIndex && magic == flatDirectoryIndexMagic)
+        return parseFlatPakDirectoryIndex(index, info, primary, storage, tree, entries);
     ByteReader reader{index};
     //! Crystal of Atlan and Dragon Sword store file names as FString in every version.
     bool utf8Names = info.version >= EPakFileVersion::Utf8PakDirectory && info.game != EGame::GAME_CrystalOfAtlan
@@ -587,9 +676,10 @@ Result<void> unmaskPakIndex(FPakInfo& info, std::span<std::byte> bytes) {
 
 Result<std::vector<std::byte>> readPakIndex(const FileSource& file, FPakInfo& info, std::uint64_t offset, std::uint64_t size, const Decryptor* decryptor,
                                             EncryptedPart part) {
+    bool ctr = info.encryptionMethod == EncryptionMethod::AesCtr;
     if (offset > file.getSize() || size > file.getSize() - offset || size > SIZE_MAX)
         return fail(ErrorCode::InvalidData, "readPakIndex.range", offset);
-    if (info.encryptedIndex && size % 16 != 0)
+    if (info.encryptedIndex && !ctr && size % 16 != 0)
         return fail(ErrorCode::InvalidData, "readPakIndex.size", offset);
     std::vector<std::byte> bytes(static_cast<std::size_t>(size));
     Result<void> read = file.read(offset, bytes);
@@ -600,7 +690,8 @@ Result<std::vector<std::byte>> readPakIndex(const FileSource& file, FPakInfo& in
     DecryptRequest request;
     request.data = bytes;
     request.keyGuid = info.encryptionKeyGuid;
-    request.method = EncryptionMethod::AesEcb;
+    request.method = info.encryptionMethod;
+    request.iv = part == EncryptedPart::PakIndex ? info.indexIv : info.fullDirectoryIndexIv;
     request.part = part;
     request.offset = offset;
     request.game = info.game;
@@ -614,9 +705,9 @@ Result<std::vector<std::byte>> readPakIndex(const FileSource& file, FPakInfo& in
     return bytes;
 }
 
-void setMountPoint(MountedArchive& archive, std::span<const std::byte> mountPoint, bool wide) {
+void setMountPoint(MountedArchive& archive, std::span<const std::byte> mountPoint, bool wide, EGame game) {
     std::string_view text = StringView(mountPoint, wide).toUtf8(*archive.storage);
-    archive.tree.mountPoint = normalizeMountPoint(archive.storage->copy(text));
+    archive.tree.mountPoint = normalizeMountPoint(archive.storage->copy(text), game);
 }
 
 //! Follows the checks of CUE4Parse's FArchive.ReadFString, which Game for Peace uses to tell its two index layouts apart.
@@ -701,7 +792,7 @@ Result<void> readLegacyTree(const FileSource& file, std::span<const std::byte> i
     ByteReader reader{index};
     bool wide = false;
     std::span<const std::byte> mountPoint = reader.readStringBytes(wide);
-    setMountPoint(archive, mountPoint, wide);
+    setMountPoint(archive, mountPoint, wide, info.game);
     ByteReader probe = reader;
     probe.skip(sizeof(std::int32_t));
     if (info.game == EGame::GAME_GameForPeace && !isReadableFString(probe))
@@ -723,7 +814,7 @@ Result<void> readPathHashTree(const FileSource& file, std::span<const std::byte>
         if (!decoded)
             return decoded;
     }
-    setMountPoint(archive, primary->mountPoint, primary->mountPointWide);
+    setMountPoint(archive, primary->mountPoint, primary->mountPointWide, info.game);
     entries.entries.reserve(std::min<std::size_t>(primary->entryCount, directoryBytes->size() / 8));
     return parsePakDirectoryIndex(*directoryBytes, info, *primary, *archive.storage, archive.tree, entries);
 }
