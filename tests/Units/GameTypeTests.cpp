@@ -26,6 +26,7 @@
 #include "Engine/Source/Runtime/CoreUObject/UObject/UnrealType.h"
 #include "Engine/Source/Runtime/Engine/StaticParameterSet.h"
 #include "Engine/Source/Runtime/RenderCore/ShaderCodeArchive.h"
+#include "GameTypes/AceCombat8/LiveWorldData.h"
 #include "GameTypes/AshesOfCreation/AoCDBCReader.h"
 #include "GameTypes/Brickadia/BrickStudGroup.h"
 #include "GameTypes/Concord/PMTimelineEvent.h"
@@ -591,6 +592,40 @@ TEST(gearsofWarEDayNamedParamReadsKeyAndValue) {
     CHECK(Param.ParamName == rt::FName("Param"));
     CHECK(Param.Key == rt::FName("Key"));
     CHECK(Param.Value == 2.5f);
+}
+
+TEST(aceCombat8DescriptionsNest) {
+    std::vector<std::byte> bytes;
+    appendWords(bytes, {1, 1});
+    appendString(bytes, "Outer");
+    bytes.push_back(std::byte{2});
+    appendWords(bytes, {3, 1, 1});
+    appendString(bytes, "Inner");
+    bytes.push_back(std::byte{0});
+    appendWords(bytes, {4, 0});
+    StringNameArchive Ar(bytes);
+    std::vector<rt::FACE8Description> Descriptions;
+    rt::SerializeACE8Descriptions(Ar, Descriptions);
+    CHECK(!Ar.IsError());
+    CHECK(Ar.AtEnd());
+    REQUIRE(Descriptions.size() == 1);
+    CHECK(Descriptions[0].Name == rt::FName("Outer"));
+    CHECK(Descriptions[0].Type == 2);
+    CHECK(Descriptions[0].UnitCount == 3);
+    REQUIRE(Descriptions[0].Inner.size() == 1);
+    CHECK(Descriptions[0].Inner[0].Name == rt::FName("Inner"));
+    CHECK(Descriptions[0].Inner[0].UnitCount == 4);
+}
+
+TEST(aceCombat8DescriptionsNeedMatchingCapacity) {
+    std::vector<std::byte> bytes;
+    appendWords(bytes, {1, 2});
+    appendString(bytes, "Outer");
+    appendWords(bytes, {0, 0, 0});
+    StringNameArchive Ar(bytes);
+    std::vector<rt::FACE8Description> Descriptions;
+    rt::SerializeACE8Descriptions(Ar, Descriptions);
+    CHECK(Ar.IsError());
 }
 
 TEST(sudsValueSkipsFourBytesBeforeNames) {
