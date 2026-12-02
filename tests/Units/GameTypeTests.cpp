@@ -30,6 +30,7 @@
 #include "GameTypes/Brickadia/BrickStudGroup.h"
 #include "GameTypes/Concord/PMTimelineEvent.h"
 #include "GameTypes/DuneAwakening/DuneStructs.h"
+#include "GameTypes/GearsOfWarEDay/TCNamedParam.h"
 #include "GameTypes/FinalFantasy7Rebirth/MemoryMappedAsset.h"
 #include "GameTypes/Lego2KDrive/LegoPartGeometry.h"
 #include "GameTypes/MortalKombat1/MK1Structs.h"
@@ -553,6 +554,43 @@ TEST(theLastCaretakerTransformUnpacksHalfFloats) {
     CHECK(Transform.Scale.X == 1.0f);
     CHECK(Transform.Scale.Y == 2.0f);
     CHECK(Transform.Scale.Z == -1.0f);
+}
+
+namespace {
+
+class StringNameArchive : public rt::FMemoryReaderView {
+public:
+    using rt::FMemoryReaderView::FMemoryReaderView;
+    using rt::FMemoryReaderView::operator<<;
+
+    rt::FArchive& operator<<(rt::FName& Value) override {
+        rt::FString Text;
+        *this << Text;
+        Value = rt::FName(Text.ToUtf8());
+        return *this;
+    }
+};
+
+}
+
+TEST(gearsofWarEDayNamedParamReadsKeyAndValue) {
+    std::vector<std::byte> bytes;
+    appendWords(bytes, {1});
+    appendString(bytes, "Param");
+    appendString(bytes, "Key");
+    appendWords(bytes, {std::bit_cast<std::uint32_t>(2.5f), 0});
+    StringNameArchive Ar(bytes);
+    rt::FTCPresentationCueNamedParam_Float Param;
+    Ar.SetGame(ue5parse::EGame::GAME_UE5_6);
+    CHECK(!Param.Serialize(Ar));
+    Ar.SetGame(ue5parse::EGame::GAME_GearsofWarEDay);
+    CHECK(Param.Serialize(Ar));
+    CHECK(!Ar.IsError());
+    CHECK(Ar.AtEnd());
+    CHECK(Param.bHasDefaultValue);
+    CHECK(Param.ParamName == rt::FName("Param"));
+    CHECK(Param.Key == rt::FName("Key"));
+    CHECK(Param.Value == 2.5f);
 }
 
 TEST(sudsValueSkipsFourBytesBeforeNames) {
