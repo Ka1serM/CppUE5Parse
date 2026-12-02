@@ -15,6 +15,26 @@ bool IsUE4(const FArchive& Ar) {
     return Ar.GetGame() < EGame::GAME_UE5_0;
 }
 
+bool HasAbsoluteSkipOffset(const FArchive& Ar) {
+    const EGame Game = Ar.GetGame();
+    if (Game == EGame::GAME_WutheringWaves)
+        return false;
+    return IsUE4(Ar) || Game == EGame::GAME_UE5_EA_Legacy || Game == EGame::GAME_UE5_EA || Game == EGame::GAME_TheMatrixAwakens;
+}
+
+//! Wuthering Waves writes the mip data flag only when the platform data does not start with a pixel format name.
+bool ReadWutheringWavesSerializeMipData(FArchive& Ar) {
+    const int64 Start = Ar.Tell();
+    int32 X = 0, Y = 0, Z = 0;
+    Ar << X << Y << Z;
+    Ar.Seek(Start);
+    if (X > 0 && Y == 0 && Z > 0)
+        return true;
+    bool bSerializeMipData = false;
+    Ar << bSerializeMipData;
+    return bSerializeMipData;
+}
+
 }
 
 void FTexture2DMipMap::Serialize(FArchive& Ar, bool bSerializeMipData) {
@@ -161,6 +181,8 @@ void UTexture::Serialize(FArchive& Ar) {
 void UTexture::SerializeCookedPlatformData(FArchive& Ar, bool bSerializeMipData) {
     if (IsTemplate())
         return;
+    if (Ar.GetGame() == EGame::GAME_WutheringWaves)
+        bSerializeMipData = ReadWutheringWavesSerializeMipData(Ar);
     bool bFound = false;
     FName PixelFormatName;
     Ar << PixelFormatName;
@@ -174,8 +196,8 @@ void UTexture::SerializeCookedPlatformData(FArchive& Ar, bool bSerializeMipData)
             Ar << SkipOffset32;
             SkipOffset = SkipOffset32;
         }
-        //! UE4 stores the absolute position in the package file, UE5 the distance from the offset itself.
-        const int64 Next = IsUE4(Ar) ? SkipOffset - (Ar.GetCookedPosition() - Ar.Tell()) : SkipOffsetPosition + SkipOffset;
+        //! UE4 and UE5 Early Access store the absolute position in the package file, UE5 and Wuthering Waves the distance from the offset itself.
+        const int64 Next = HasAbsoluteSkipOffset(Ar) ? SkipOffset - (Ar.GetCookedPosition() - Ar.Tell()) : SkipOffsetPosition + SkipOffset;
         if (Next < SkipOffsetPosition || Next > Ar.TotalSize()) {
             Ar.SetError(ErrorCode::InvalidData, "UTexture.PlatformData.Skip");
             return;

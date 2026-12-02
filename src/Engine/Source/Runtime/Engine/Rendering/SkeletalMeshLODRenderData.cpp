@@ -9,6 +9,7 @@
 
 #include "CppUE5Parse/Core/ByteReader.h"
 #include "CppUE5Parse/GameTypes/FinalFantasy7Rebirth/FinalFantasy7RebirthMesh.h"
+#include "CppUE5Parse/Package/Package.h"
 #include "Engine/Source/Runtime/Core/UObject/DevObjectVersion.h"
 #include "Engine/Source/Runtime/CoreUObject/Serialization/BulkData.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/LinkerLoad.h"
@@ -502,6 +503,19 @@ int64 GetRenderSectionGameDataSize(EGame Game) {
 
 }
 
+namespace {
+
+//! Wuthering Waves 3.6 adds an int32 after the vertex mask channel of packages that name KuroRuntimeLODBias_PackedData2.
+bool HasWutheringWavesLODBias(FArchive& Ar) {
+    const FLinkerLoad* Linker = Ar.GetLinker();
+    if (Linker == nullptr)
+        return false;
+    const FName Marker("KuroRuntimeLODBias_PackedData2");
+    return std::ranges::contains(Linker->GetPackage().getNameMap(), Marker);
+}
+
+}
+
 FArchive& operator<<(FArchive& Ar, FSkelMeshRenderSection& Section) {
     const EGame Game = Ar.GetGame();
     FStripDataFlags StripFlags(Ar);
@@ -513,6 +527,8 @@ FArchive& operator<<(FArchive& Ar, FSkelMeshRenderSection& Section) {
     Ar << Section.bRecomputeTangent;
     if (Ar.CustomVerAtLeast(FRecomputeTangentCustomVersion::GUID, FRecomputeTangentCustomVersion::RecomputeTangentVertexColorMask, EGame::GAME_UE4_26))
         Ar << Section.RecomputeTangentsVertexMaskChannel;
+    if (Game == EGame::GAME_WutheringWaves && HasWutheringWavesLODBias(Ar))
+        Ar.SkipBytes(4);
     if (Game == EGame::GAME_DeltaForce)
         Ar.SkipBytes(3);
     if (Game == EGame::GAME_BigRumbleBoxingCreedChampions)

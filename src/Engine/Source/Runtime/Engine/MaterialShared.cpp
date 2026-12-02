@@ -229,6 +229,8 @@ void UnfreezeUE4(FMemoryImageReader& Reader, FUniformExpressionSet& Value) {
     for (EMaterialTextureParameterType Type : TextureParameterTypesUE4)
         Reader.ReadArray(Value.UniformTextureParameters[static_cast<uint32>(Type)], Alignment,
                          [](FMemoryImageReader& Element, FMaterialTextureParameterInfo& Parameter) { Unfreeze(Element, Parameter); });
+    if (Reader.GetGame() == EGame::GAME_WutheringWaves)
+        Reader.Skip(16);
     Reader.ReadArray(Value.UniformExternalTextureParameters, Alignment,
                      [](FMemoryImageReader& Element, FMaterialExternalTextureParameterInfo& Parameter) { Unfreeze(Element, Parameter); });
     Reader.ReadStruct(Value.UniformPreshaderData);
