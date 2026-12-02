@@ -86,13 +86,19 @@ private:
 
 }
 
+//! UE visits the curves in name order through CurveIndex, and the sample counters advance in that order.
 void UAnimCurveCompressionCodec_UniformlySampled::DecompressCurves(const FCompressedAnimSequence& AnimSeq, FBlendedCurve& Curves, float CurrentTime) const {
     FUniformlySampledCurves Reader(AnimSeq);
     if (!Reader.IsValid())
         return;
     Reader.BeginFrame(CurrentTime);
-    for (int32 CurveIndex = 0; CurveIndex < Reader.GetNumCurves(); CurveIndex++)
+    const int32 NumCurves = Reader.GetNumCurves();
+    for (const FAnimCompressedCurveIndexedName& Indexed : AnimSeq.IndexedCurveNames) {
+        const int32 CurveIndex = Indexed.CurveIndex;
+        if (CurveIndex < 0 || CurveIndex >= NumCurves)
+            return;
         Curves.Set(AnimSeq.IndexedCurveNames[CurveIndex].CurveName, Reader.Next(CurveIndex));
+    }
 }
 
 float UAnimCurveCompressionCodec_UniformlySampled::DecompressCurve(const FCompressedAnimSequence& AnimSeq, FName CurveName, float CurrentTime) const {
