@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "Conversion/Textures/TextureDecoder.h"
+#include "CppUE5Parse/GameTypes/WutheringWaves/BC7Prep.h"
 #include "Test.h"
 
 namespace {
@@ -250,3 +251,33 @@ TEST(decodeEtc2R11AsEacR11) {
     CHECK(eac->rgba == custom->rgba);
 }
 
+//! Mode 8 keeps a block as is, mode 9 turns a 4-byte color code into a solid mode 5 block; the trailing nibbles give each block its mode.
+TEST(decodeBC7PrepRawAndSolidBlocks) {
+    std::array<std::uint8_t, 21> payload{};
+    for (std::size_t i = 0; i < 16; i++)
+        payload[i] = static_cast<std::uint8_t>(0x40 + i);
+    payload[16] = 200;
+    payload[17] = 100;
+    payload[18] = 50;
+    payload[19] = 255;
+    payload[20] = 0x98;
+    std::array<std::int32_t, ue5parse::bc7PrepModeCount> modes{};
+    modes[8] = 1;
+    modes[9] = 1;
+    const auto decoded = ue5parse::decodeBC7Prep(std::as_bytes(std::span(payload)), modes, 0);
+    REQUIRE(decoded.has_value());
+    REQUIRE(decoded->size() == 32);
+    CHECK(std::equal(payload.begin(), payload.begin() + 16, reinterpret_cast<const std::uint8_t*>(decoded->data())));
+    const auto image = decodePixels(PixelLayout{EPixelFormat::PF_BC7, 4, 4, 1}, std::span(*decoded).subspan(16));
+    REQUIRE(image.has_value());
+    const std::span<const float, 4> rgba = image->getPixel(3, 3, 0);
+    CHECK(std::abs(rgba[0] * 255.0f - 200.0f) < 0.5f && std::abs(rgba[1] * 255.0f - 100.0f) < 0.5f);
+    CHECK(std::abs(rgba[2] * 255.0f - 50.0f) < 0.5f && rgba[3] == 1.0f);
+}
+
+TEST(decodeBC7PrepRejectsShortPayload) {
+    std::array<std::uint8_t, 16> payload{};
+    std::array<std::int32_t, ue5parse::bc7PrepModeCount> modes{};
+    modes[8] = 1;
+    CHECK(!ue5parse::decodeBC7Prep(std::as_bytes(std::span(payload)), modes, 0).has_value());
+}
