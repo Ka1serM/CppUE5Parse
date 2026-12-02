@@ -152,10 +152,79 @@ void UObject::SerializeScriptProperties(FArchive& Ar) {
     GetClass()->SerializeTaggedProperties(Ar, reinterpret_cast<uint8*>(this));
 }
 
+namespace {
+
+void SerializeLegacyStateFrame(FArchive& Ar) {
+    using V3 = EUnrealEngineObjectUE3Version;
+    const FPackageFileVersion Version = Ar.UEVer();
+    int32 Node = 0;
+    if (Version >= V3::Release51) {
+        Ar << Node;
+        Ar.SkipBytes(sizeof(int32));
+    } else {
+        int32 OldClass = 0;
+        Ar << OldClass;
+        if (OldClass != 0)
+            Ar.SkipBytes(sizeof(int32));
+    }
+    if (Version < V3::Release52)
+        Ar.SkipBytes(sizeof(int32));
+    Ar.SkipBytes(Version < V3::REDUCED_PROBEMASK_REMOVED_IGNOREMASK ? sizeof(int64) : sizeof(int32));
+    if (Version >= V3::REDUCED_STATEFRAME_LATENTACTION_SIZE)
+        Ar.SkipBytes(sizeof(int16));
+    else if (Version >= V3::Release55)
+        Ar.SkipBytes(sizeof(int32));
+    if (Version >= V3::AddedStateStackToUStateFrame) {
+        int32 StateCount = 0;
+        Ar << StateCount;
+        Ar.SkipBytes(static_cast<int64>(StateCount) * 9);
+    }
+    if (Node != 0)
+        Ar.SkipBytes(sizeof(int32));
+}
+
+//! UE3 writes the state frame, the template of a component and the net index before the tagged properties.
+void SerializeLegacyObjectHeader(const UObject& Object, FArchive& Ar) {
+    using V3 = EUnrealEngineObjectUE3Version;
+    const FPackageFileVersion Version = Ar.UEVer();
+    if (Version < V3::Release40)
+        Ar.SkipBytes(2 * sizeof(int32));
+    if (Version < V3::Release47)
+        SerializeLegacyStateFrame(Ar);
+    const UClass* ComponentClass = FindNativeClass(FName("ActorComponent"));
+    if (Version >= V3::REMOVE_SIZE_VJOINTPOS && ComponentClass != nullptr && Object.IsA(ComponentClass)) {
+        Ar.SkipBytes(sizeof(int32));
+        if (Version < V3::FIXED_COMPONENT_TEMPLATES) {
+            FName TemplateName;
+            Ar << TemplateName;
+        }
+    }
+    if (Version >= V3::LINKERFREE_PACKAGEMAP) {
+        int32 NetIndex = 0;
+        Ar << NetIndex;
+        //! Paladins follows a net index of -1 with 8 bytes that CUE4Parse does not know.
+        if (Ar.GetGame() == EGame::GAME_Paladins && NetIndex == -1)
+            Ar.SkipBytes(8);
+    }
+}
+
+}
+
 void UObject::Serialize(FArchive& Ar) {
+    const bool bLegacy = Ar.GetGame() < EGame::GAME_UE4_0;
+    if (bLegacy)
+        SerializeLegacyObjectHeader(*this, Ar);
     SerializeScriptProperties(Ar);
     if (Ar.IsError())
         return;
+    if (bLegacy) {
+        FName LegacyName;
+        if (Ar.UEVer() < EUnrealEngineObjectUE3Version::Release57)
+            Ar << LegacyName;
+        if (Ar.UEVer() < EUnrealEngineObjectUE3Version::Release58)
+            Ar << LegacyName;
+        return;
+    }
     bool bHasGuid = false;
     Ar << bHasGuid;
     if (bHasGuid) {
