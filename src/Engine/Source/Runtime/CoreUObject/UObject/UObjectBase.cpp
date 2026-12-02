@@ -39,7 +39,8 @@ struct FNativeRegistry {
     ankerl::unordered_dense::map<FName, UScriptStruct*, FNameHasher> UnknownStructs;
     ankerl::unordered_dense::map<FName, UEnum*, FNameHasher> Enums;
     ankerl::unordered_dense::map<FName, UFunction*, FNameHasher> DelegateFunctions;
-    ankerl::unordered_dense::map<FName, int32, FNameHasher> ReservedSizes;
+    ankerl::unordered_dense::map<FName, int32, FNameHasher> ReservedClassSizes;
+    ankerl::unordered_dense::map<FName, int32, FNameHasher> ReservedStructSizes;
     TArray<std::pair<UObject*, FName>> PendingOuters;
     TArray<std::pair<UClass*, FName>> PendingClassBodies;
     int32 BuildDepth = 0;
@@ -81,25 +82,41 @@ FName GetPackageName(FName ObjectName) {
     return FName("/Script/CoreUObject");
 }
 
-int32 GetReservedSize(FName Name) {
-    FNativeRegistry& Registry = GetRegistry();
-    if (auto Found = Registry.ReservedSizes.find(Name); Found != Registry.ReservedSizes.end())
+//! A native type lays its unbound mapped properties out after the largest native type that derives from it, so they never overlap a derived member.
+template <class TInfo, class TSuperOf, class TSizeOf>
+int32 GetReservedSize(ankerl::unordered_dense::map<FName, int32, FNameHasher>& Cache, const ankerl::unordered_dense::map<FName, const TInfo*, FNameHasher>& Infos,
+                      FName Name, TSuperOf SuperOf, TSizeOf SizeOf) {
+    if (auto Found = Cache.find(Name); Found != Cache.end())
         return Found->second;
     int32 Reserved = 0;
-    for (const auto& [ClassName, Info] : Registry.ClassInfos) {
-        for (const FNativeClassInfo* Walk = Info; Walk != nullptr;) {
+    for (const auto& [InfoName, Info] : Infos) {
+        for (const TInfo* Walk = Info; Walk != nullptr;) {
             if (FName(Walk->Name) == Name) {
-                Reserved = std::max(Reserved, Info->Size);
+                Reserved = std::max(Reserved, SizeOf(*Info));
                 break;
             }
-            if (Walk->SuperName == nullptr)
+            if (SuperOf(*Walk) == nullptr)
                 break;
-            auto Super = Registry.ClassInfos.find(FName(Walk->SuperName));
-            Walk = Super != Registry.ClassInfos.end() ? Super->second : nullptr;
+            auto Super = Infos.find(FName(SuperOf(*Walk)));
+            Walk = Super != Infos.end() ? Super->second : nullptr;
         }
     }
-    Registry.ReservedSizes[Name] = Reserved;
+    Cache[Name] = Reserved;
     return Reserved;
+}
+
+int32 GetReservedClassSize(FName Name) {
+    FNativeRegistry& Registry = GetRegistry();
+    return GetReservedSize(
+        Registry.ReservedClassSizes, Registry.ClassInfos, Name, [](const FNativeClassInfo& Info) { return Info.SuperName; },
+        [](const FNativeClassInfo& Info) { return Info.Size; });
+}
+
+int32 GetReservedStructSize(FName Name) {
+    FNativeRegistry& Registry = GetRegistry();
+    return GetReservedSize(
+        Registry.ReservedStructSizes, Registry.StructInfos, Name, [](const FNativeStructInfo& Info) { return Info.Super; },
+        [](const FNativeStructInfo& Info) { return Info.Ops->Size; });
 }
 
 UFunction* CreateNativeFunction(UClass* Class, const FNativeFunction& Native);
@@ -400,7 +417,7 @@ void BuildNativeClassBody(UClass* Class, FName Name) {
     int32 Start = Super ? Super->GetPropertiesSize() : 0;
     Start = std::max(Start, Class->NativeSize);
     if (Unbound.Num() > 0 && Info != nullptr)
-        Start = std::max(Start, GetReservedSize(Name));
+        Start = std::max(Start, GetReservedClassSize(Name));
     LinkNativeStruct(Class, Start);
 
     if (Info != nullptr)
@@ -685,11 +702,6 @@ UScriptStruct* FindNativeStruct(FName Name) {
         Super = FindNativeStruct(Schema->superName);
     else if (Info != nullptr && Info->Super != nullptr)
         Super = FindNativeStruct(FName(Info->Super));
-    if (Info != nullptr && Super != nullptr && Super->GetCppStructOps() != nullptr && Super->GetPropertiesSize() > Super->GetCppStructOps()->Size) {
-        std::fprintf(stderr, "ue5parse: %s derives from %s, which has properties its C++ type does not have\n", Struct->GetName().ToUtf8().c_str(),
-                     Super->GetName().ToUtf8().c_str());
-        UE5PARSE_CHECK(false);
-    }
     Struct->SetSuperStruct(Super);
     Struct->StructFlags = STRUCT_Native;
     Struct->CppStructOps = Info ? Info->Ops : nullptr;
@@ -702,7 +714,10 @@ UScriptStruct* FindNativeStruct(FName Name) {
                 Names += FString(" ") + Property->GetName();
             ReportLoadProblem("native.member_missing", Names);
         }
-        LinkNativeStruct(Struct, Info->Ops->Size);
+        int32 Start = std::max(Info->Ops->Size, Super ? Super->GetPropertiesSize() : 0);
+        if (Unbound.Num() > 0)
+            Start = std::max(Start, GetReservedStructSize(Name));
+        LinkNativeStruct(Struct, Start);
     } else {
         Struct->Link();
     }
