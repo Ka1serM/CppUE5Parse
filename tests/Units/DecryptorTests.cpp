@@ -6,11 +6,13 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <mbedtls/aes.h>
 #include <mbedtls/md5.h>
 
 #include "CppUE5Parse/Crypto/Decryptor.h"
+#include "CppUE5Parse/Crypto/XxHash3.h"
 #include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
 #include "Test.h"
 
@@ -228,6 +230,138 @@ TEST(snowbreakZeroKeyLeavesDataUnchanged) {
     Block stored = plain;
     REQUIRE(decryptAs(EGame::GAME_Snowbreak, AesKey{}, stored, EncryptedPart::PakIndex, "pakchunk0.pak"));
     CHECK(stored == plain);
+}
+
+namespace {
+
+AesKey makeVectorKey() {
+    AesKey key{};
+    for (std::size_t i = 0; i < key.size(); i++)
+        key[i] = static_cast<std::byte>(i * 13 + 1);
+    return key;
+}
+
+bool decryptRoco(std::span<std::byte> data, std::uint8_t strategy, bool chunked, EncryptedPart part = EncryptedPart::PakEntry) {
+    KeyRing ring;
+    ring.add(FGuid{}, makeVectorKey());
+    AesDecryptor decryptor(ring);
+    DecryptRequest request;
+    request.data = data;
+    request.part = part;
+    request.game = EGame::GAME_RocoKingdomWorld;
+    request.fileName = "Test/Some_File.uasset";
+    request.archiveName = "Paks/Some_File.pak";
+    request.strategy = strategy;
+    request.chunked = chunked;
+    return decryptor.decrypt(request).has_value();
+}
+
+//! Outputs of CUE4Parse's FConfigurableCrypto for the file name Test/Some_File.uasset, the key bytes i * 13 + 1 and the data bytes i * 7 + 3.
+constexpr std::string_view rocoVectors[] = {
+    "F1CB86ACC472AE845BBBF1DFB0C822458B070A984D019EA2C508B453B775BE97E450BACB824EE5CE348243F560E7A7615A3A7F2DCACDF830CB5AF647FF2366A2",
+    "1B791360D0D18CAD9D4C15415553A83070F38B2DAA83F3C8D2F174584041C7546A8027616342667A8001043FF4C7526E0099D8B4DADDDBE56A5772099D473327",
+    "6ABABFE3FA5B10160F2DEA03B7EC74AA9BB055BD2F1B7E613A2AE969E694575691D7167C0130D637EF2A5FE53DDD013E56D02EFCDC2CC4C9892983BEF81032BC",
+    "B585F588A2B754F0811E55061FCC469D03CEC4A8E67EF8727CD9D55AA84F5388090118C4BA4E3D2C5A2F582B0587AC57AB49A4F1C3B60719489C207846B17319",
+    "D257CC7EE07A6EBBBC15F2625FD867C626B2ADB012CBFC7C165AFF79889D9123AD1B33F96FF2AAB8C122921642B535A47A03A94FBF6A0F380DCF4949DA4AC2F3",
+    "6161998EF6AEAE90007C2009469CE40125ECD13725AE81ED96CD7760B6E04F1D260B429A0576C5129DA78C1CBAEACA7FA74D21CCEB0E27228160E1C36E5736D6",
+    "845F2E2B94C3C641838411A882D1AA126432F93D52F5D21E8D3DC0CCC366F5FD8E9BC4D22900EB884C5CF6B57F181C707EC7B305C51ABFB928E6BEE4000827B3",
+    "34AEB6758BA8AACACBDB77F8B8E6045C25C45816965AE5F3FAEC1FADED1CDF817048DB097D5F057726027125F7E758B94FB8C987E9328A58ADE618A3CC9068C2",
+    "A15FCDEBAD12A108F1BAFFB704D214D2CCC3E7E1C7B5C617837411485FB83188A3CE37B169FB5AFD4B5D7A5D6FCD72653D5197F956C4413F3DD92CD3E31CBD7E",
+    "EFD3744EFDBC16B75C5A92FE813BACDAF92E9CDEE2A416D79791A0EA80E3E0FE08577F0716E353C95DAD50DEC3D714E8DC96B8B85E68E3A171295C5B644DCDF0",
+    "9BD6B72809303F6AA7772798DCB25F3B7C18F1ED1513DF789025ED33809307DBAD3684C320545C9FF7C48CB57EC64CDA869C694CACA1F8EFC9438FA2103566FD",
+    "54EE7EABB52FEC1165F5AA5A3545378BB204727778C40E01D70639C193BEB086DD6F90282C3B7760AE2E123996298C84D4265536FE6EF0053547E275995F0D84",
+    "C700CF684D7A29B1EBBC292A1E3B72F3C274E2E7E874BE9147F6C951032E0036847625468E3EA0B58597328569AFDD54FD4F70C8CCDB97408E0E3259F649ECE4",
+    "50EA1B76647E6FB368C38B144F7D12FEDD6F90282C3B7760AE2E123996298C846496C5A66E1E8095A5F752E509CFFD74E254020708945EB167D6E931634E6056",
+    "5B0C02EA912F4B286E8D3B60201F10CDB204727778C40E01D70639C193BEB086DD6F90282C3B7760AE2E123996298C84D4265536FE6EF0053547E275995F0D84",
+    "B545A99E633B7AFA92504BAD4792A7B8DD6F90282C3B7760AE2E123996298C846496C5A66E1E8095A5F752E509CFFD74E254020708945EB167D6E931634E6056",
+};
+
+struct RocoMleVector {
+    std::uint8_t strategy;
+    bool chunked;
+    std::string_view start;
+    std::string_view chunkEdge;
+    std::string_view end;
+};
+
+//! CUE4Parse's output for 5000 data bytes: bytes 0 to 32, 4080 to 4128 and 4968 to 5000.
+constexpr RocoMleVector rocoMleVectors[] = {
+    {11, false, "B40E9E4B550FCC314595CA3A552517AB23B56DA228ECE20965704503C38AF00F",
+     "A24AEE221BF8B1E81AB1D2ADF791E18C47EF4E57474C7F08B5C9C59302A677BF6ACBEBF09AD2D5C890B0DADA238C4A45", "C412A93C6CEEF2F52C8CB8F1217C6D1C9898776569FDF94905C951940B381600"},
+    {11, true, "B40E9E4B550FCC314595CA3A552517AB23B56DA228ECE20965704503C38AF00F",
+     "8C9D1F931AF56E321A8ED027BABC7B3D74CE5E8B95CF0CF185D58A7A156557EB63F5AD62E82C22C9A5B0854383CAB04F", "314BB845EBC2D0562B0B0CD746B904C55076EE5DB8AE488CB5E1CBADDBEA7239"},
+    {15, false, "B545A99E633B7AFA92504BAD4792A7B8BFE6306FCB78E88C5EFED3E890A5EC58",
+     "A24AEE221BF8B1E81AB1D2ADF791E18C47EF4E57474C7F08B5C9C59302A677BF6ACBEBF09AD2D5C890B0DADA238C4A45", "C412A93C6CEEF2F52C8CB8F1217C6D1C9898776569FDF94905C951940B381600"},
+    {15, true, "B545A99E633B7AFA92504BAD4792A7B8BFE6306FCB78E88C5EFED3E890A5EC58",
+     "AC0C3871A1FCED9C1818F7E5E97D79C9B545A99E633B7AFA92504BAD4792A7B8BFE6306FCB78E88C5EFED3E890A5EC58", "B1CB38C56B4250D6AB8B8C57C6398445D0F66EDD382EC80C8055404D29590D88"},
+};
+
+}
+
+TEST(rocoKingdomWorldStrategiesMatchCue4Parse) {
+    for (std::size_t strategy = 0; strategy < std::size(rocoVectors); strategy++) {
+        std::array<std::byte, 64> data{};
+        for (std::size_t i = 0; i < data.size(); i++)
+            data[i] = static_cast<std::byte>(i * 7 + 3);
+        REQUIRE(decryptRoco(data, static_cast<std::uint8_t>(strategy), false));
+        CHECK(toHex(data) == rocoVectors[strategy]);
+    }
+}
+
+TEST(rocoKingdomWorldMleChunksMatchCue4Parse) {
+    for (const RocoMleVector& vector : rocoMleVectors) {
+        std::vector<std::byte> data(5000);
+        for (std::size_t i = 0; i < data.size(); i++)
+            data[i] = static_cast<std::byte>(i * 7 + 3);
+        REQUIRE(decryptRoco(data, vector.strategy, vector.chunked));
+        CHECK(toHex(std::span(data).subspan(0, 32)) == vector.start);
+        CHECK(toHex(std::span(data).subspan(4080, 48)) == vector.chunkEdge);
+        CHECK(toHex(std::span(data).subspan(4968, 32)) == vector.end);
+    }
+}
+
+TEST(rocoKingdomWorldIndexKeyComesFromArchiveName) {
+    std::array<std::byte, 64> data{};
+    for (std::size_t i = 0; i < data.size(); i++)
+        data[i] = static_cast<std::byte>(i * 7 + 3);
+    REQUIRE(decryptRoco(data, 5, false, EncryptedPart::PakIndex));
+    CHECK(toHex(data) == rocoVectors[5]);
+}
+
+TEST(rocoKingdomWorldUnknownStrategyFails) {
+    std::array<std::byte, 64> data{};
+    CHECK(!decryptRoco(data, 16, false));
+    CHECK(!decryptRoco(data, 46, false));
+}
+
+namespace {
+
+//! XXH3 of the bytes i * 7 + 3 from .NET's System.IO.Hashing, with the seeds 0 and 0x1234.
+struct Xxh3Vector {
+    std::size_t length;
+    std::uint64_t unseeded;
+    std::uint64_t seeded;
+};
+
+constexpr Xxh3Vector xxh3Vectors[] = {
+    {0, 0x2D06800538D394C2, 0xDA71BC4AEC3FBEF0},   {1, 0x13E608BC156DEFED, 0xFE3DB992FE50D077},   {3, 0xA9088DDA485B481C, 0x3BE1D39D0C62FA9C},
+    {4, 0x6D9253B16C8B1ED3, 0x92F5873456618CFC},   {8, 0x60539DB630471163, 0xD0DB50F84CB1853F},   {9, 0xFEFF668361D723A8, 0x55E3E546AE88663A},
+    {16, 0xB8C859B0F030B585, 0x92D49289E10CF4E3},  {17, 0x714A04408E79B80F, 0xD44A61992F14A6D2},  {32, 0x19FF4EE1D6BA1A55, 0x1C4882F9374E2DD1},
+    {33, 0x3E44983AD21679C8, 0xE7D9DFF76A7249E8},  {64, 0x287EB1FA9E4BE2C1, 0x70AE99C4D0328707},  {65, 0x829218DE4D798646, 0xAC49687C3F8D622B},
+    {96, 0xF084E7CFBC624743, 0x8737DDC1D6E8DD9E},  {97, 0x1DAA83271A8E7B7C, 0xB9C4CC8E967375C5},  {128, 0x67425A03650261BF, 0x657C00728D2AEA5F},
+    {129, 0xC664BF3311C6ABC4, 0x54A130B4493CB104}, {200, 0x746CD0025327BF5B, 0x13D1F03DB25C4781}, {240, 0x64556DC6B462A6CF, 0xDDC41A0FCB845B61},
+};
+
+}
+
+TEST(xxh3MatchesDotNet) {
+    for (const Xxh3Vector& vector : xxh3Vectors) {
+        std::vector<std::byte> data(vector.length);
+        for (std::size_t i = 0; i < data.size(); i++)
+            data[i] = static_cast<std::byte>(i * 7 + 3);
+        CHECK(ue5parse::hashXxh3(data) == vector.unseeded);
+        CHECK(ue5parse::hashXxh3(data, 0x1234) == vector.seeded);
+    }
 }
 
 TEST(rocoKingdomWorldDecryptReversesBitsAndKey) {

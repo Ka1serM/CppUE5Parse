@@ -479,3 +479,38 @@ TEST(gangstarMirageCityPakFooterIsXored) {
     CHECK(info->indexSize == 0x600);
     CHECK(info->getMethodName(1) == "Oodle");
 }
+
+TEST(rocoKingdomWorldPakFooterReadsStrategy) {
+    Writer footer;
+    writeStandardFooter(footer, FPakInfo::magic, 11, 0x6000, 0x300);
+    footer.name("Oodle");
+    footer.zeros(FPakInfo::methodNameLength * 4);
+    footer.put<std::uint8_t>(12);
+    auto info = parsePakInfo(footer.span(), EGame::GAME_RocoKingdomWorld);
+    REQUIRE(info.has_value());
+    CHECK(info->indexOffset == 0x6000);
+    CHECK(info->indexSize == 0x300);
+    CHECK(info->customEncryptionDataSize == 1);
+    CHECK(info->customEncryptionData[0] == std::byte{12});
+}
+
+TEST(rocoKingdomWorldEncodedEntryStrategy) {
+    FPakInfo info;
+    info.game = EGame::GAME_RocoKingdomWorld;
+    info.version = EPakFileVersion::Fnv64BugFix;
+    info.methodCount = 2;
+    //! 32-bit offset, raw size and size, method 1, encrypted, strategy 11 with two blocks of 64 KiB.
+    std::uint32_t value = (1u << 31) | (1u << 30) | (1u << 29) | (1u << 23) | (1u << 22) | (((11u << 10) | 2) << 6) | 32;
+    Writer encoded;
+    encoded.put(value);
+    encoded.put<std::uint32_t>(0x100);
+    encoded.put<std::uint32_t>(0x18000);
+    encoded.put<std::uint32_t>(0x90);
+    encoded.put<std::uint32_t>(0x50);
+    encoded.put<std::uint32_t>(0x40);
+    PakEntries entries;
+    auto entry = decodePakEntry(encoded.span(), 0, info, entries);
+    REQUIRE(entry.has_value());
+    CHECK(entries.entries[*entry].customData == 11);
+    CHECK(entries.entries[*entry].blockCount == 2);
+}

@@ -76,18 +76,6 @@ constexpr Sm4::Sbox sbox39 = {
     0x6B, 0x5B, 0x61, 0xFD, 0x79, 0x9D, 0x12, 0xFF, 0x11, 0x73, 0x35, 0x56, 0x8E, 0xA5, 0xA0, 0xEF,
 };
 
-constexpr std::array<std::uint32_t, 4> familyKey = {0xA3B1BAC6, 0x56AA3350, 0x677D9197, 0xB27022DC};
-
-constexpr std::array<std::uint32_t, 32> makeConstantKey() {
-    std::array<std::uint32_t, 32> constants{};
-    for (std::uint32_t i = 0; i < 32; i++)
-        for (std::uint32_t j = 0; j < 4; j++)
-            constants[i] = (constants[i] << 8) | (((i * 4 + j) * 7) & 0xFF);
-    return constants;
-}
-
-constexpr std::array<std::uint32_t, 32> constantKey = makeConstantKey();
-
 using KeyTable = std::array<std::uint8_t, 64>;
 
 constexpr KeyTable tableA = {
@@ -134,7 +122,7 @@ void decryptSm4(std::span<std::byte> data, std::span<const std::byte, 16> key, c
     std::array<std::byte, 16> mapped{};
     for (std::size_t i = 0; i < mapped.size(); i++)
         mapped[i] = static_cast<std::byte>(table[static_cast<std::uint8_t>(key[i]) & 0x3F]);
-    Sm4::decrypt(data, Sm4::expandKey(mapped, sbox, familyKey, constantKey), sbox);
+    Sm4::decrypt(data, Sm4::expandKey(mapped, sbox, Sm4::familyKey, Sm4::constantKey), sbox);
 }
 
 std::span<const std::byte, 16> asKey(const std::array<std::uint8_t, 16>& key) {

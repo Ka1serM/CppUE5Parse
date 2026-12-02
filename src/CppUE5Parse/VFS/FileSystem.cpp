@@ -706,6 +706,8 @@ Result<std::vector<std::byte>> readPakIndex(const FileSource& file, FPakInfo& in
     request.offset = offset;
     request.game = info.game;
     request.archiveName = file.getName();
+    if (info.game == EGame::GAME_RocoKingdomWorld)
+        request.strategy = static_cast<std::uint8_t>(info.customEncryptionData[0]);
     Result<void> done = decryptor->decrypt(request);
     if (!done)
         return std::unexpected(done.error());
@@ -1211,14 +1213,14 @@ std::string_view FileSystem::writePath(const FileEntry& file, std::span<char> bu
 std::uint64_t FileSystem::getFileSize(const FileEntry& file) const {
     const MountedArchive& archive = set.archives[file.archive];
     if (archive.pak != nullptr)
-        return archive.pak->getFileSize(file.chunk);
+        return archive.pak->getFileSize(file.chunk, archive.tree.getFileName(file.name));
     return archive.ioStore->getChunkSize(file.chunk);
 }
 
 Result<void> FileSystem::readFile(const FileEntry& file, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop) const {
     const MountedArchive& archive = set.archives[file.archive];
     if (archive.pak != nullptr)
-        return archive.pak->read(file.chunk, offset, output, stop);
+        return archive.pak->read(file.chunk, offset, output, stop, archive.tree.getFileName(file.name));
     return archive.ioStore->read(file.chunk, offset, output, stop);
 }
 

@@ -110,6 +110,7 @@ constexpr std::size_t duneAwakeningFooterSizes[] = {sizeDuneAwakening};
 constexpr std::size_t overhitFooterSizes[] = {sizeOverhit};
 constexpr std::size_t back4BloodFooterSizes[] = {size9};
 constexpr std::size_t gangstarFooterSizes[] = {size8a};
+constexpr std::size_t rocoKingdomWorldFooterSizes[] = {size9, size8a};
 
 std::span<const std::size_t> getGameFooterSizes(EGame game) {
     switch (game) {
@@ -147,6 +148,8 @@ std::span<const std::size_t> getGameFooterSizes(EGame game) {
         return back4BloodFooterSizes;
     case EGame::GAME_GangstarMirageCity:
         return gangstarFooterSizes;
+    case EGame::GAME_RocoKingdomWorld:
+        return rocoKingdomWorldFooterSizes;
     case EGame::GAME_KartRiderDrift:
         return kartRiderDriftFooterSizes;
     case EGame::GAME_DuneAwakening:
@@ -457,6 +460,11 @@ std::optional<FPakInfo> readGameFooter(std::span<const std::byte> footer, EGame 
             info.methodNames[info.methodCount][FPakInfo::methodNameLength - 1] = 0;
             info.methodCount++;
         }
+    }
+    //! Roco Kingdom World writes the crypto strategy of the index after the method names.
+    if (game == EGame::GAME_RocoKingdomWorld && size == size9) {
+        info.customEncryptionData[0] = static_cast<std::byte>(reader.read<std::uint8_t>());
+        info.customEncryptionDataSize = 1;
     }
     info.byteMethodIndex = info.version == EPakFileVersion::FNameBasedCompressionMethod && size != size8a;
     if (info.version < EPakFileVersion::IndexEncryption)
@@ -795,7 +803,13 @@ Result<std::uint32_t> decodePakEntry(std::span<const std::byte> encoded, std::si
     if (entry.compressionMethodIndex >= info.methodCount)
         return fail(ErrorCode::UnknownCompression, "decodePakEntry.method");
 
-    std::uint32_t blockCount = entry.compressionMethodIndex != 0 ? (value >> 6) & 0xffff : 0;
+    std::uint32_t blockField = (value >> 6) & 0xffff;
+    //! Roco Kingdom World stores the crypto strategy of the entry in the top six bits of the block count.
+    if (info.game == EGame::GAME_RocoKingdomWorld) {
+        entry.customData = static_cast<std::uint8_t>(blockField >> 10);
+        blockField &= 0x3FF;
+    }
+    std::uint32_t blockCount = entry.compressionMethodIndex != 0 ? blockField : 0;
     entry.blockCount = blockCount;
     if (blockCount == 1)
         blockSize = entry.uncompressedSize <= ~0u ? static_cast<std::uint32_t>(entry.uncompressedSize) : 0;
@@ -1133,6 +1147,8 @@ PakFile::~PakFile() {
 
 namespace {
 
+constexpr std::uint64_t rocoKingdomWorldChunk = 0x1000;
+
 //! Dragon Quest XI XORs compressed blocks with an eight-byte key and stored files with 0xFF.
 constexpr std::uint8_t dragonQuestXIKey[] = {0x21, 0x52, 0x05, 0x21, 0x41, 0x10, 0x35, 0x01};
 
@@ -1154,7 +1170,8 @@ void transformStored(EGame game, std::span<std::byte> data) {
 
 }
 
-Result<void> PakFile::decrypt(const FPakEntry& entry, std::uint64_t position, std::span<std::byte> raw, std::uint64_t streamStart) const {
+Result<void> PakFile::decrypt(const FPakEntry& entry, std::uint64_t position, std::span<std::byte> raw, std::uint64_t streamStart, std::string_view fileName,
+                             bool chunked) const {
     if (decryptor == nullptr)
         return fail(ErrorCode::MissingKey, "PakFile.decryptor", position);
     DecryptRequest request;
@@ -1180,6 +1197,9 @@ Result<void> PakFile::decrypt(const FPakEntry& entry, std::uint64_t position, st
     request.offset = position;
     request.game = info.game;
     request.archiveName = file->getName();
+    request.fileName = fileName;
+    request.strategy = info.game == EGame::GAME_RocoKingdomWorld ? entry.customData : 0;
+    request.chunked = chunked;
     Result<void> decrypted = decryptor->decrypt(request);
     if (!decrypted || info.game != EGame::GAME_DeltaForce)
         return decrypted;
@@ -1209,7 +1229,8 @@ std::vector<std::uint32_t> getEncryptedBlockSizes(std::span<const FPakCompressed
 
 class PakFile::PakEntryBlocks final : public BlockList {
 public:
-    PakEntryBlocks(const PakFile& pak, const FPakEntry& entry) : pak(pak), entry(entry), blocks(pak.getBlocks(entry)) {
+    PakEntryBlocks(const PakFile& pak, const FPakEntry& entry, std::string_view fileName)
+        : pak(pak), entry(entry), blocks(pak.getBlocks(entry)), fileName(fileName) {
         if (entry.encrypted && entry.encryptedLimit != UINT32_MAX)
             encryptedSizes = getEncryptedBlockSizes(blocks, entry.encryptedLimit);
         centuryPwc = pak.info.game == EGame::GAME_CenturyAgeofAshes && pak.info.getMethodName(entry.compressionMethodIndex) == "PWC";
@@ -1243,7 +1264,7 @@ public:
             std::span<std::byte> encrypted = stored;
             if (!encryptedSizes.empty())
                 encrypted = stored.first(std::min<std::size_t>(encryptedSizes[index], stored.size()));
-            Result<void> decrypted = encrypted.empty() ? Result<void>{} : pak.decrypt(entry, blocks[index].start, encrypted, blocks.front().start);
+            Result<void> decrypted = encrypted.empty() ? Result<void>{} : pak.decrypt(entry, blocks[index].start, encrypted, blocks.front().start, fileName);
             if (!decrypted)
                 return decrypted;
         }
@@ -1259,13 +1280,19 @@ private:
     const PakFile& pak;
     const FPakEntry& entry;
     std::span<const FPakCompressedBlock> blocks;
+    std::string_view fileName;
     std::vector<std::uint32_t> encryptedSizes;
     bool centuryPwc = false;
     bool sleeplessWildsOodle = false;
 };
 
-std::uint64_t PakFile::getFileSize(std::size_t index) const {
+std::uint64_t PakFile::getFileSize(std::size_t index, std::string_view fileName) const {
     const FPakEntry& entry = entries.entries[index];
+    if (info.game == EGame::GAME_RocoKingdomWorld) {
+        std::optional<RocoKingdomWorldFileHeader> header = readRocoKingdomWorldHeader(index, fileName);
+        bool valid = header && header->size <= entry.uncompressedSize - rocoKingdomWorldFileHeaderSize;
+        return valid ? header->size : entry.uncompressedSize;
+    }
     if (info.game == EGame::GAME_NevernessToEverness && entry.customData == transformedFile) {
         Result<std::vector<std::byte>> file = readTransformed(index, {});
         return file ? file->size() : entry.uncompressedSize;
@@ -1284,7 +1311,9 @@ std::uint64_t PakFile::getFileSize(std::size_t index) const {
     return getArenaBreakoutInfiniteIniSize(start, entry.uncompressedSize);
 }
 
-Result<void> PakFile::read(std::size_t entryIndex, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop) const {
+Result<void> PakFile::read(std::size_t entryIndex, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop, std::string_view fileName) const {
+    if (info.game == EGame::GAME_RocoKingdomWorld && entryIndex < entries.entries.size())
+        return readRocoKingdomWorld(entryIndex, offset, output, stop, fileName);
     if (info.game == EGame::GAME_ArenaBreakoutInfinite && entryIndex < entries.entries.size()
         && entries.entries[entryIndex].customData != static_cast<std::uint8_t>(ArenaBreakoutInfiniteFile::Other))
         return readArenaBreakoutInfinite(entryIndex, offset, output, stop);
@@ -1370,6 +1399,47 @@ Result<void> PakFile::readArenaBreakoutInfinite(std::size_t entryIndex, std::uin
     return {};
 }
 
+std::optional<RocoKingdomWorldFileHeader> PakFile::readRocoKingdomWorldHeader(std::size_t entryIndex, std::string_view fileName) const {
+    std::array<std::byte, rocoKingdomWorldFileHeaderSize> start{};
+    if (entries.entries[entryIndex].uncompressedSize < start.size() || !readStored(entryIndex, 0, start, {}, fileName))
+        return std::nullopt;
+    return readRocoKingdomWorldFileHeader(start);
+}
+
+//! Roco Kingdom World encrypts some files again inside the pak data, with the strategy from their header.
+Result<void> PakFile::readRocoKingdomWorld(std::size_t entryIndex, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop,
+                                           std::string_view fileName) const {
+    std::optional<RocoKingdomWorldFileHeader> header = readRocoKingdomWorldHeader(entryIndex, fileName);
+    if (!header)
+        return readStored(entryIndex, offset, output, stop, fileName);
+    const FPakEntry& entry = entries.entries[entryIndex];
+    std::vector<std::byte> stored(static_cast<std::size_t>(entry.uncompressedSize));
+    Result<void> read = readStored(entryIndex, 0, stored, stop, fileName);
+    if (!read)
+        return read;
+    std::span<std::byte> data = std::span(stored).subspan(rocoKingdomWorldFileHeaderSize);
+    if (header->size > data.size())
+        return fail(ErrorCode::InvalidData, "PakFile.readRocoKingdomWorld.size", header->size);
+    if (offset > header->size || output.size() > header->size - offset)
+        return fail(ErrorCode::ReadPastEnd, "PakFile.read.range", offset);
+    if (decryptor == nullptr)
+        return fail(ErrorCode::MissingKey, "PakFile.decryptor", entry.offset);
+    DecryptRequest request;
+    request.data = data;
+    request.keyGuid = info.encryptionKeyGuid;
+    request.part = EncryptedPart::PakEntry;
+    request.offset = entry.offset;
+    request.game = info.game;
+    request.archiveName = file->getName();
+    request.fileName = fileName;
+    request.strategy = header->strategy;
+    Result<void> decrypted = decryptor->decrypt(request);
+    if (!decrypted)
+        return decrypted;
+    std::memcpy(output.data(), data.data() + offset, output.size());
+    return {};
+}
+
 //! eBaseball Pro Spirit encrypts an uncompressed file as one buffer with its trailer, so it decrypts the full file.
 Result<void> PakFile::readProSpiStored(const FPakEntry& entry, std::uint64_t dataStart, std::uint64_t offset, std::span<std::byte> output) const {
     std::uint64_t size = alignUp(entry.uncompressedSize + proSpiTrailerSize, aesBlock);
@@ -1387,7 +1457,8 @@ Result<void> PakFile::readProSpiStored(const FPakEntry& entry, std::uint64_t dat
     return {};
 }
 
-Result<void> PakFile::readStored(std::size_t entryIndex, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop) const {
+Result<void> PakFile::readStored(std::size_t entryIndex, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop,
+                                 std::string_view fileName) const {
     if (entryIndex >= entries.entries.size())
         return fail(ErrorCode::MissingFile, "PakFile.read.index");
     const FPakEntry& entry = entries.entries[entryIndex];
@@ -1408,8 +1479,11 @@ Result<void> PakFile::readStored(std::size_t entryIndex, std::uint64_t offset, s
         }
         if (info.game == EGame::GAME_eBaseballProSpirit)
             return readProSpiStored(entry, dataStart, offset, output);
-        std::uint64_t first = offset / aesBlock * aesBlock;
-        std::uint64_t end = alignUp(offset + output.size(), aesBlock);
+        //! Roco Kingdom World decrypts uncompressed entries in 4 KiB chunks from the start of the data.
+        bool chunked = info.game == EGame::GAME_RocoKingdomWorld;
+        std::uint64_t unit = chunked ? rocoKingdomWorldChunk : aesBlock;
+        std::uint64_t first = offset / unit * unit;
+        std::uint64_t end = std::min(alignUp(offset + output.size(), unit), alignUp(entry.uncompressedSize, aesBlock));
         std::vector<std::byte>& raw = threadBuffer(0);
         if (raw.size() < end - first)
             raw.resize(end - first);
@@ -1422,7 +1496,7 @@ Result<void> PakFile::readStored(std::size_t entryIndex, std::uint64_t offset, s
             encrypted = {};
         else if (end > entry.encryptedLimit)
             encrypted = stored.first(static_cast<std::size_t>(entry.encryptedLimit - first));
-        Result<void> decrypted = encrypted.empty() ? Result<void>{} : decrypt(entry, dataStart + first, encrypted, dataStart);
+        Result<void> decrypted = encrypted.empty() ? Result<void>{} : decrypt(entry, dataStart + first, encrypted, dataStart, fileName, chunked);
         if (!decrypted)
             return decrypted;
         std::memcpy(output.data(), raw.data() + (offset - first), output.size());
@@ -1430,7 +1504,7 @@ Result<void> PakFile::readStored(std::size_t entryIndex, std::uint64_t offset, s
         return {};
     }
 
-    PakEntryBlocks blocks(*this, entry);
+    PakEntryBlocks blocks(*this, entry, fileName);
     return readBlocks(blocks, entry.compressionBlockSize, offset, output, stop);
 }
 

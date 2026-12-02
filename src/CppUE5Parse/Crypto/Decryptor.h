@@ -30,6 +30,11 @@ struct DecryptRequest {
     std::uint64_t offset = 0;
     EGame game = EGame::GAME_UE4_0;
     std::string_view archiveName;
+    //! The name of the pak entry, for games that derive the key from it.
+    std::string_view fileName;
+    //! Roco Kingdom World: the crypto strategy of the pak entry or index, and whether it decrypts in 4 KiB chunks.
+    std::uint8_t strategy = 0;
+    bool chunked = false;
     //! The 16 encrypted bytes before the data in its stream, for chained modes; empty at the stream start.
     std::span<const std::byte> chain;
 };

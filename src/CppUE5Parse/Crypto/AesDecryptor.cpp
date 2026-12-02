@@ -25,6 +25,7 @@
 #include "CppUE5Parse/GameTypes/ArcRaiders/ArcRaidersAes.h"
 #include "CppUE5Parse/GameTypes/ArenaBreakoutInfinite/ArenaBreakoutInfiniteAes.h"
 #include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
+#include "CppUE5Parse/GameTypes/RocoKingdomWorld/RocoKingdomWorldCrypto.h"
 
 namespace ue5parse {
 
@@ -161,22 +162,6 @@ AesKey getSnowbreakKey(const AesKey& key, std::string_view archiveName) {
     return derived;
 }
 
-//! Roco Kingdom World swaps bit pairs, bit quads and nibbles of each stored byte and reverses all key bytes but the last.
-std::byte permuteRocoKingdomWorldByte(std::byte stored) {
-    auto value = static_cast<std::uint8_t>(stored);
-    auto stage1 = static_cast<std::uint8_t>(((value & 0xD5) << 1) | ((value >> 1) & 0x55));
-    auto stage2 = static_cast<std::uint8_t>(((stage1 & 0xF3) << 2) | ((stage1 >> 2) & 0x33));
-    return static_cast<std::byte>(static_cast<std::uint8_t>((stage2 >> 4) | (stage2 << 4)));
-}
-
-AesKey mutateRocoKingdomWorldKey(const AesKey& key) {
-    AesKey mutated{};
-    for (std::size_t i = 0; i + 1 < key.size(); i++)
-        mutated[i] = key[key.size() - i - 2];
-    mutated.back() = key.back();
-    return mutated;
-}
-
 }
 
 void decryptAesEcb(const AesKey& key, std::span<std::byte> data) {
@@ -234,6 +219,10 @@ bool AesDecryptor::hasKey(FGuid keyGuid) const noexcept {
 
 Result<void> AesDecryptor::decryptGame(const DecryptRequest& request, std::size_t keyIndex) const noexcept {
     std::span<std::byte> data = request.data;
+    if (request.game == EGame::GAME_RocoKingdomWorld) {
+        std::string_view name = isIndexPart(request.part) ? request.archiveName : request.fileName;
+        return decryptRocoKingdomWorld(data, request.strategy, keys[keyIndex], name, request.chunked);
+    }
     if (data.size() % blockSize != 0)
         return fail(ErrorCode::InvalidData, "AesDecryptor.decrypt.ecbSize", request.offset);
     auto aes = [&] {
@@ -300,13 +289,6 @@ Result<void> AesDecryptor::decryptGame(const DecryptRequest& request, std::size_
                 data[i] ^= mask;
         }
         return {};
-    case EGame::GAME_RocoKingdomWorld: {
-        for (std::byte& value : data)
-            value = permuteRocoKingdomWorldByte(value);
-        AesKey mutated = mutateRocoKingdomWorldKey(keys[keyIndex]);
-        decryptAesEcb(mutated, data);
-        return {};
-    }
     case EGame::GAME_ApexLegendsMobile:
         decryptApexLegendsMobile(data, keys[keyIndex]);
         return {};

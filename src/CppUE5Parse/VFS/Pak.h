@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stop_token>
 #include <string_view>
@@ -15,6 +16,7 @@
 #include "CppUE5Parse/Core/Result.h"
 #include "CppUE5Parse/Core/Versions.h"
 #include "CppUE5Parse/Crypto/Decryptor.h"
+#include "CppUE5Parse/GameTypes/RocoKingdomWorld/RocoKingdomWorldCrypto.h"
 #include "CppUE5Parse/IO/FileSource.h"
 
 namespace ue5parse {
@@ -87,7 +89,7 @@ struct FPakEntry {
     std::uint8_t compressionMethodIndex = 0;
     bool encrypted = false;
     bool encoded = false;
-    //! Wuthering Waves stores a byte after the bitfield that selects how much of the entry is encrypted; other games keep the file kind from the path here.
+    //! Wuthering Waves stores a byte after the bitfield that selects how much of the entry is encrypted, Roco Kingdom World the crypto strategy; other games keep the file kind from the path here.
     std::uint8_t customData = 0;
     //! Marvel Rivals, Wuthering Waves, Operation Apocalypse and Minds Eye encrypt only the first bytes of the stored data.
     std::uint32_t encryptedLimit = UINT32_MAX;
@@ -136,17 +138,23 @@ public:
     std::span<const FPakCompressedBlock> getBlocks(const FPakEntry& entry) const {
         return std::span(entries.blocks).subspan(entry.firstBlock, entry.blockCount);
     }
-    std::uint64_t getFileSize(std::size_t index) const;
+    //! The file name is needed for games that derive keys from it or encrypt some files again.
+    std::uint64_t getFileSize(std::size_t index, std::string_view fileName = {}) const;
 
-    Result<void> read(std::size_t entryIndex, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop = {}) const;
+    Result<void> read(std::size_t entryIndex, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop = {}, std::string_view fileName = {}) const;
 
 private:
     class PakEntryBlocks;
-    Result<void> readStored(std::size_t entryIndex, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop) const;
+    Result<void> readStored(std::size_t entryIndex, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop,
+                            std::string_view fileName = {}) const;
     Result<void> readProSpiStored(const FPakEntry& entry, std::uint64_t dataStart, std::uint64_t offset, std::span<std::byte> output) const;
     Result<std::vector<std::byte>> readTransformed(std::size_t entryIndex, std::stop_token stop) const;
     Result<void> readArenaBreakoutInfinite(std::size_t entryIndex, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop) const;
-    Result<void> decrypt(const FPakEntry& entry, std::uint64_t position, std::span<std::byte> raw, std::uint64_t streamStart) const;
+    std::optional<RocoKingdomWorldFileHeader> readRocoKingdomWorldHeader(std::size_t entryIndex, std::string_view fileName) const;
+    Result<void> readRocoKingdomWorld(std::size_t entryIndex, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop,
+                                      std::string_view fileName) const;
+    Result<void> decrypt(const FPakEntry& entry, std::uint64_t position, std::span<std::byte> raw, std::uint64_t streamStart,
+                         std::string_view fileName = {}, bool chunked = false) const;
 
     FPakInfo info;
     PakEntries entries;
