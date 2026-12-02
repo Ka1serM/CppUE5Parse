@@ -2,8 +2,10 @@
 
 #include <algorithm>
 
+#include "CppUE5Parse/Compress/LegacyCompression.h"
 #include "CppUE5Parse/Core/ByteReader.h"
 #include "CppUE5Parse/Core/Text.h"
+#include "CppUE5Parse/GameTypes/RocketLeague/RocketLeagueDecrypt.h"
 #include "CppUE5Parse/Provider/FileProvider.h"
 
 namespace ue5parse {
@@ -11,6 +13,7 @@ namespace ue5parse {
 namespace {
 
 constexpr std::uint32_t packageFileTag = 0x9E2A83C1;
+constexpr std::uint32_t swappedPackageFileTag = 0xC1832A9E;
 //! State of Decay 2 starts its packages with "one" and omits the version fields.
 constexpr std::uint32_t stateOfDecay2PackageTag = 0x00656E6F;
 //! Ash Echoes replaces the package tag; the rest of the summary is standard.
@@ -21,7 +24,13 @@ constexpr std::uint32_t packageFilterEditorOnly = 0x80000000;
 constexpr std::uint32_t packageUnversionedProperties = 0x2000;
 constexpr std::int32_t oldestLegacyFileVersion = -9;
 constexpr std::uint32_t dataResourceAddedCookedIndex = 2;
+//! UE3 compression flags: the value 2 means LZO there, not Gzip, and 4 means LZX.
+constexpr std::uint32_t compressZlib = 0x1;
+constexpr std::uint32_t compressLzo = 0x2;
+constexpr std::uint32_t compressCustom = 0x4;
+constexpr std::uint32_t validCompressionFlags = 0xFFF;
 
+using V3 = EUnrealEngineObjectUE3Version;
 using V4 = EUnrealEngineObjectUE4Version;
 using V5 = EUnrealEngineObjectUE5Version;
 
@@ -225,6 +234,8 @@ Result<void> readNames(ByteReader& reader, const SummaryOffsets& summary, EGame 
                        const std::unordered_map<std::string, std::string>* nameReplacements) {
     if (summary.nameCount < 0 || summary.nameOffset < 0)
         return fail(ErrorCode::InvalidData, "parseLegacyPackageHeader.names");
+    if (header.fileVersion < V3::Release64)
+        return fail(ErrorCode::UnsupportedVersion, "parseLegacyPackageHeader.ansiNames");
     reader.seek(getTableOffset(summary, summary.nameOffset));
     if (static_cast<std::size_t>(summary.nameCount) > reader.getRemaining() / 5)
         return fail(ErrorCode::ReadPastEnd, "parseLegacyPackageHeader.nameCount");
@@ -237,6 +248,10 @@ Result<void> readNames(ByteReader& reader, const SummaryOffsets& summary, EGame 
         if (nameReplacements != nullptr)
             if (auto found = nameReplacements->find(std::string(text)); found != nameReplacements->end())
                 text = header.storage->copy(found->second);
+        if (game == EGame::GAME_AvaGlobal)
+            reader.skip(((bytes.size() / (wide ? 2 : 1)) ^ 7) & 0xF);
+        if (game < EGame::GAME_UE4_0)
+            reader.skip(header.fileVersion >= V3::Use64BitFlag ? sizeof(std::uint64_t) : sizeof(std::uint32_t));
         if (hashes)
             reader.skip(2 * sizeof(std::uint16_t));
         header.names.push_back(FName(text, hashName(text), 0));
@@ -320,6 +335,228 @@ Result<void> readExports(ByteReader& reader, const SummaryOffsets& summary, Pack
     return reader.getResult();
 }
 
+struct CompressedChunk {
+    std::int64_t uncompressedOffset = 0;
+    std::int32_t uncompressedSize = 0;
+    std::int64_t compressedOffset = 0;
+    std::int32_t compressedSize = 0;
+};
+
+struct UE3Summary {
+    SummaryOffsets offsets;
+    std::int32_t licensee = 0;
+    std::int32_t totalHeaderSize = 0;
+    std::uint32_t compressionFlags = 0;
+    std::vector<CompressedChunk> chunks;
+};
+
+//! Rocket League stores 64-bit offsets after licensee version 22.
+bool hasRocketLeagueWideOffsets(EGame game, std::int32_t licensee) {
+    return game == EGame::GAME_RocketLeague && licensee > 22;
+}
+
+std::vector<CompressedChunk> readCompressedChunks(ByteReader& reader, EGame game, std::int32_t licensee) {
+    bool wide = hasRocketLeagueWideOffsets(game, licensee);
+    bool padded = game == EGame::GAME_RocketLeague && licensee >= 33;
+    std::uint32_t count = reader.readCount((wide ? 24 : 16) + (padded ? 12 : 0));
+    std::vector<CompressedChunk> chunks(count);
+    for (CompressedChunk& chunk : chunks) {
+        chunk.uncompressedOffset = wide ? reader.read<std::int64_t>() : reader.read<std::int32_t>();
+        chunk.uncompressedSize = reader.read<std::int32_t>();
+        chunk.compressedOffset = wide ? reader.read<std::int64_t>() : reader.read<std::int32_t>();
+        chunk.compressedSize = reader.read<std::int32_t>();
+        if (padded)
+            reader.skip(12);
+    }
+    return chunks;
+}
+
+Result<UE3Summary> readSummaryUE3(ByteReader& reader, EGame game, PackageHeader& header) {
+    UE3Summary summary;
+    SummaryOffsets& offsets = summary.offsets;
+    std::uint32_t tag = reader.read<std::uint32_t>();
+    if (tag == swappedPackageFileTag)
+        return fail(ErrorCode::UnsupportedVersion, "parseUE3PackageHeader.bigEndian");
+    if (tag != packageFileTag)
+        return fail(ErrorCode::InvalidData, "parseUE3PackageHeader.tag");
+    std::int32_t legacyFileVersion = reader.read<std::int32_t>();
+    //! Mortal Royale stores the version in 16 bits and 4 more bytes after it.
+    if (game == EGame::GAME_MortalRoyale) {
+        legacyFileVersion = static_cast<std::int16_t>(legacyFileVersion);
+        reader.skip(sizeof(std::int32_t));
+    }
+    if (legacyFileVersion < 0)
+        return fail(ErrorCode::UnsupportedVersion, "parseUE3PackageHeader.legacyFileVersion");
+    summary.licensee = legacyFileVersion >> 16;
+    header.fileVersion = FPackageFileVersion{0, 0, legacyFileVersion & 0xFFFF};
+    header.unversioned = false;
+    header.unversionedProperties = false;
+    const FPackageFileVersion& version = header.fileVersion;
+    if (version >= V3::MOVED_EXPORTIMPORTMAPS_ADDED_TOTALHEADERSIZE)
+        summary.totalHeaderSize = reader.read<std::int32_t>();
+    if (version >= V3::FOLDER_ADDED)
+        skipString(reader);
+    offsets.packageFlags = reader.read<std::uint32_t>();
+    header.filterEditorOnly = (offsets.packageFlags & packageFilterEditorOnly) != 0;
+    offsets.nameCount = reader.read<std::int32_t>();
+    offsets.nameOffset = reader.read<std::int32_t>();
+    offsets.exportCount = reader.read<std::int32_t>();
+    offsets.exportOffset = reader.read<std::int32_t>();
+    if (game == EGame::GAME_APBReloaded && summary.licensee > 29)
+        reader.skip(sizeof(std::int32_t));
+    if (game == EGame::GAME_APBReloaded && summary.licensee > 28)
+        reader.skip(5 * sizeof(std::int32_t));
+    offsets.importCount = reader.read<std::int32_t>();
+    offsets.importOffset = reader.read<std::int32_t>();
+    if (version < V3::DeprecatedHeritageTable) {
+        reader.skip(2 * sizeof(std::int32_t));
+        if (reader.hasFailed())
+            return std::unexpected(reader.getError());
+        return summary;
+    }
+    if (version >= V3::ADDED_LINKER_DEPENDENCIES)
+        reader.skip(sizeof(std::int32_t));
+    if (version >= V3::ADDED_CROSSLEVEL_REFERENCES)
+        reader.skip(3 * sizeof(std::int32_t));
+    if (version >= V3::ASSET_THUMBNAILS_IN_PACKAGES)
+        reader.skip(sizeof(std::int32_t));
+    reader.skip(sizeof(FGuid));
+    std::size_t generationSize = (version > V3::LINKERFREE_PACKAGEMAP ? 3 : 2) * sizeof(std::int32_t);
+    std::uint32_t generations = reader.readCount(generationSize);
+    if (game == EGame::GAME_APBReloaded && summary.licensee > 32)
+        reader.skip(sizeof(FGuid));
+    reader.skip(generations * generationSize);
+    if (version >= V3::PACKAGEFILESUMMARY_CHANGE)
+        reader.skip(sizeof(std::int32_t));
+    if (version >= V3::PACKAGEFILESUMMARY_CHANGE_COOK_VER_ADDED)
+        reader.skip(sizeof(std::int32_t));
+    if (version >= V3::ADDED_PACKAGE_COMPRESSION_SUPPORT) {
+        summary.compressionFlags = reader.read<std::uint32_t>();
+        if ((summary.compressionFlags & ~validCompressionFlags) != 0)
+            return fail(ErrorCode::InvalidData, "parseUE3PackageHeader.compressionFlags");
+        summary.chunks = readCompressedChunks(reader, game, summary.licensee);
+    }
+    if (version >= V3::AddedPackageSource)
+        reader.skip(sizeof(std::int32_t));
+    if (version >= V3::ADDITIONAL_COOK_PACKAGE_SUMMARY) {
+        std::uint32_t additionalPackages = reader.readCount(sizeof(std::int32_t));
+        for (std::uint32_t i = 0; i < additionalPackages && !reader.hasFailed(); i++)
+            skipString(reader);
+    }
+    if (version >= V3::TEXTURE_PREALLOCATION) {
+        std::uint32_t allocations = reader.readCount(6 * sizeof(std::int32_t));
+        for (std::uint32_t i = 0; i < allocations && !reader.hasFailed(); i++) {
+            reader.skip(5 * sizeof(std::int32_t));
+            skipArray(reader, sizeof(std::int32_t));
+        }
+    }
+    if (game == EGame::GAME_SuddenAttack2)
+        reader.skip(2 * sizeof(std::int32_t));
+    if (reader.hasFailed())
+        return std::unexpected(reader.getError());
+    return summary;
+}
+
+//! Rocket League encrypts the tables after the summary and moves the chunk table into them.
+Result<void> decryptRocketLeague(ByteReader& reader, UE3Summary& summary, std::span<const std::byte> bytes, std::vector<std::byte>& body) {
+    std::int32_t checksumSize = reader.read<std::int32_t>();
+    std::int32_t chunkInfoOffset = reader.read<std::int32_t>();
+    std::int32_t lastBlockSize = reader.read<std::int32_t>();
+    if (reader.hasFailed())
+        return std::unexpected(reader.getError());
+    if (summary.compressionFlags == 0)
+        return {};
+    auto headerEnd = static_cast<std::int64_t>(reader.getPosition());
+    std::int64_t checksumOffset = summary.totalHeaderSize - headerEnd - checksumSize;
+    std::int64_t encryptedSize = summary.totalHeaderSize - lastBlockSize - headerEnd;
+    if (summary.licensee >= 33)
+        encryptedSize -= encryptedSize % 16;
+    std::int64_t nameOffset = summary.offsets.nameOffset;
+    if (nameOffset < 0 || encryptedSize < 0 || static_cast<std::uint64_t>(nameOffset + encryptedSize) > bytes.size())
+        return fail(ErrorCode::InvalidData, "parseUE3PackageHeader.encryptedSize");
+    body.assign(bytes.begin(), bytes.end());
+    std::span<std::byte> encrypted = std::span<std::byte>(body).subspan(static_cast<std::size_t>(nameOffset), static_cast<std::size_t>(encryptedSize));
+    Result<void> decrypted = decryptRocketLeaguePackage(encrypted, checksumOffset, lastBlockSize);
+    if (!decrypted)
+        return decrypted;
+    ByteReader chunkReader{body};
+    chunkReader.seek(static_cast<std::size_t>(nameOffset + chunkInfoOffset));
+    summary.chunks = readCompressedChunks(chunkReader, EGame::GAME_RocketLeague, summary.licensee);
+    return chunkReader.getResult();
+}
+
+Result<void> decompressChunks(const UE3Summary& summary, const Codecs& codecs, std::span<const std::byte> data, std::vector<std::byte>& body) {
+    if ((summary.compressionFlags & compressCustom) != 0)
+        return fail(ErrorCode::UnknownCompression, "parseUE3PackageHeader.custom");
+    if ((summary.compressionFlags & (compressZlib | compressLzo)) == 0)
+        return {};
+    const Decompressor* decompressor = codecs.find(FName((summary.compressionFlags & compressZlib) != 0 ? "Zlib" : "LZO"));
+    if (decompressor == nullptr)
+        return fail(ErrorCode::UnknownCompression, "parseUE3PackageHeader.codec");
+    std::uint64_t totalSize = data.size();
+    for (const CompressedChunk& chunk : summary.chunks) {
+        if (chunk.uncompressedOffset < 0 || chunk.uncompressedSize < 0 || chunk.compressedOffset < 0 || static_cast<std::uint64_t>(chunk.compressedOffset) > data.size())
+            return fail(ErrorCode::InvalidData, "parseUE3PackageHeader.chunk");
+        totalSize = std::max<std::uint64_t>(totalSize, static_cast<std::uint64_t>(chunk.uncompressedOffset) + static_cast<std::uint64_t>(chunk.uncompressedSize));
+    }
+    std::vector<std::byte> buffer(totalSize);
+    std::ranges::copy(data, buffer.begin());
+    for (const CompressedChunk& chunk : summary.chunks) {
+        std::span<std::byte> target = std::span<std::byte>(buffer).subspan(static_cast<std::size_t>(chunk.uncompressedOffset), static_cast<std::size_t>(chunk.uncompressedSize));
+        Result<void> result = decompressLegacyBlocks(data.subspan(static_cast<std::size_t>(chunk.compressedOffset)), target, *decompressor);
+        if (!result)
+            return result;
+    }
+    body = std::move(buffer);
+    return {};
+}
+
+Result<void> readExportsUE3(ByteReader& reader, const UE3Summary& summary, EGame game, PackageHeader& header) {
+    const SummaryOffsets& offsets = summary.offsets;
+    if (offsets.exportCount < 0 || offsets.exportOffset < 0)
+        return fail(ErrorCode::InvalidData, "parseUE3PackageHeader.exports");
+    reader.seek(static_cast<std::size_t>(offsets.exportOffset));
+    if (static_cast<std::size_t>(offsets.exportCount) > reader.getRemaining() / 24)
+        return fail(ErrorCode::ReadPastEnd, "parseUE3PackageHeader.exportCount");
+    const FPackageFileVersion& version = header.fileVersion;
+    header.exports.resize(static_cast<std::size_t>(offsets.exportCount));
+    for (PackageExport& entry : header.exports) {
+        entry.classIndex = reader.read<std::int32_t>();
+        entry.superIndex = reader.read<std::int32_t>();
+        if (version >= V3::Release50)
+            entry.outerIndex = reader.read<std::int32_t>();
+        entry.name = readName(reader, header.names);
+        if (version >= V3::AddedArcheType)
+            reader.skip(sizeof(std::int32_t));
+        if (version >= V3::Use64BitFlag)
+            reader.skip(sizeof(std::uint64_t));
+        else
+            entry.objectFlags = reader.read<std::uint32_t>();
+        std::int32_t serialSize = reader.read<std::int32_t>();
+        std::int64_t serialOffset = 0;
+        if (hasRocketLeagueWideOffsets(game, summary.licensee))
+            serialOffset = reader.read<std::int64_t>();
+        else if (serialSize > 0 || version >= V3::MOVED_EXPORTIMPORTMAPS_ADDED_TOTALHEADERSIZE)
+            serialOffset = reader.read<std::int32_t>();
+        if (serialSize < 0 || serialOffset < 0)
+            return fail(ErrorCode::InvalidData, "parseUE3PackageHeader.serialRange");
+        entry.serialSize = static_cast<std::uint64_t>(serialSize);
+        entry.dataOffset = static_cast<std::uint64_t>(serialOffset);
+        entry.cookedOffset = entry.dataOffset;
+        if (version >= V3::AddedComponentMapToExports && version < V3::REMOVED_COMPONENT_MAP)
+            skipArray(reader, 2 * sizeof(std::uint32_t) + sizeof(std::int32_t));
+        if (version >= V3::FOBJECTEXPORT_EXPORTFLAGS)
+            reader.skip(sizeof(std::int32_t));
+        if (version >= V3::LINKERFREE_PACKAGEMAP) {
+            skipArray(reader, sizeof(std::int32_t));
+            reader.skip(sizeof(FGuid));
+            if (version >= V3::AddedPackageFlags)
+                reader.skip(sizeof(std::uint32_t));
+        }
+    }
+    return reader.getResult();
+}
+
 Result<void> readDataResources(ByteReader& reader, const SummaryOffsets& summary, PackageHeader& header) {
     if (summary.dataResourceOffset <= 0)
         return {};
@@ -371,6 +608,21 @@ std::optional<std::string> getLegacyPackageName(std::string_view path) {
     return name;
 }
 
+std::optional<std::string> getUE3PackageName(std::string_view path) {
+    static constexpr std::string_view extensions[] = {"upk", "xxx", "udk", "u", "mbamap", "sword", "rbd", "aa3", "ut3", "ut2", "utx",
+                                                      "unr", "umx", "uax", "usx", "ukx", "map", "lm", "s8m", "ccpk", "mo"};
+    std::size_t slash = path.rfind('/');
+    std::string_view fileName = slash == std::string_view::npos ? path : path.substr(slash + 1);
+    std::size_t dot = fileName.rfind('.');
+    if (dot == std::string_view::npos || dot == 0)
+        return std::nullopt;
+    std::string extension(fileName.substr(dot + 1));
+    std::ranges::transform(extension, extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+    if (std::ranges::find(extensions, std::string_view(extension)) == std::end(extensions))
+        return std::nullopt;
+    return std::string(fileName.substr(0, dot));
+}
+
 LegacyPackageFiles findLegacyPackageFiles(const FileSystem& fileSystem, FileEntry header, std::string_view headerPath) {
     LegacyPackageFiles files{header};
     std::string base(headerPath.substr(0, headerPath.rfind('.')));
@@ -408,6 +660,40 @@ Result<LegacyPackageHeader> parseLegacyPackageHeader(std::span<const std::byte> 
     return header;
 }
 
+Result<LegacyPackageHeader> parseUE3PackageHeader(std::span<const std::byte> bytes, std::string_view packageName, EGame game, const Codecs& codecs) {
+    LegacyPackageHeader header;
+    PackageHeader& common = header.common;
+    ByteReader reader{bytes};
+    Result<UE3Summary> summary = readSummaryUE3(reader, game, common);
+    if (!summary)
+        return std::unexpected(summary.error());
+    common.name = FName(common.storage->copy(packageName));
+    if (game == EGame::GAME_RocketLeague) {
+        Result<void> decrypted = decryptRocketLeague(reader, *summary, bytes, header.body);
+        if (!decrypted)
+            return std::unexpected(decrypted.error());
+    }
+    std::vector<std::byte> decompressed;
+    Result<void> decompressedResult = decompressChunks(*summary, codecs, header.body.empty() ? bytes : std::span<const std::byte>(header.body), decompressed);
+    if (!decompressedResult)
+        return std::unexpected(decompressedResult.error());
+    if (!decompressed.empty())
+        header.body = std::move(decompressed);
+    ByteReader tables{header.body.empty() ? bytes : std::span<const std::byte>(header.body)};
+    Result<void> names = readNames(tables, summary->offsets, game, common, nullptr);
+    if (!names)
+        return std::unexpected(names.error());
+    Result<std::vector<LegacyImport>> imports = readImports(tables, summary->offsets, game, common);
+    if (!imports)
+        return std::unexpected(imports.error());
+    header.imports = std::move(*imports);
+    common.importCount = header.imports.size();
+    Result<void> exports = readExportsUE3(tables, *summary, game, common);
+    if (!exports)
+        return std::unexpected(exports.error());
+    return header;
+}
+
 std::string_view getAceCombat7FileName(std::string_view path) {
     std::string_view name = path.substr(0, path.rfind('.'));
     std::size_t slash = name.rfind('/');
@@ -435,7 +721,7 @@ void decryptAceCombat7Exports(std::span<std::byte> bytes, std::uint64_t offset, 
 LegacyPackage::LegacyPackage(const FileProvider& provider, LegacyPackageFiles files, std::uint64_t headerFileSize, LegacyPackageHeader header,
                              std::optional<AceCombat7Stream> aceCombat7)
     : Package(provider, std::move(header.common)), files(files), headerFileSize(headerFileSize), aceCombat7(aceCombat7), imports(std::move(header.imports)),
-      loaded(std::make_unique<std::atomic<const Package*>[]>(imports.size())) {}
+      body(std::move(header.body)), loaded(std::make_unique<std::atomic<const Package*>[]>(imports.size())) {}
 
 LegacyPackage::~LegacyPackage() = default;
 
@@ -467,8 +753,14 @@ std::optional<std::size_t> LegacyPackage::findTopImport(std::size_t importIndex)
     return std::nullopt;
 }
 
-bool LegacyPackage::isNativeImport(std::size_t topImport) const {
-    return imports[topImport].objectName.getText().starts_with("/Script/");
+bool LegacyPackage::isNativeImport(std::size_t topImport, std::size_t importIndex) const {
+    if (imports[topImport].objectName.getText().starts_with("/Script/"))
+        return true;
+    if (getProvider().getGame() >= EGame::GAME_UE4_0)
+        return false;
+    //! UE3 script packages such as Engine hold the classes and their default objects; the native classes replace them.
+    const LegacyImport& import = imports[importIndex];
+    return import.className == FName("Class") || import.objectName.getText().starts_with("Default__");
 }
 
 Result<const Package*> LegacyPackage::loadImportedPackage(std::size_t topImport, std::stop_token stop) const {
@@ -513,7 +805,7 @@ ResolvedObject LegacyPackage::resolve(std::int32_t packageIndex, std::stop_token
     if (!top)
         return {};
     ResolvedObject import = ResolvedObject::makeImport(this, static_cast<std::uint32_t>(importIndex));
-    if (isNativeImport(*top) || *top == importIndex)
+    if (isNativeImport(*top, importIndex) || *top == importIndex)
         return import;
     Result<const Package*> other = loadImportedPackage(*top, stop);
     if (!other)
@@ -531,12 +823,14 @@ bool LegacyPackage::resolveLoads(std::int32_t packageIndex) const {
     if (importIndex >= imports.size())
         return false;
     std::optional<std::size_t> top = findTopImport(importIndex);
-    if (!top || *top == importIndex || isNativeImport(*top))
+    if (!top || *top == importIndex || isNativeImport(*top, importIndex))
         return false;
     return loaded[*top].load(std::memory_order_acquire) == nullptr;
 }
 
 std::uint64_t LegacyPackage::getExportDataSize() const {
+    if (!body.empty())
+        return body.size();
     std::uint64_t size = headerFileSize;
     if (files.exports)
         size += getProvider().getFiles().getFileSize(*files.exports);
@@ -547,6 +841,10 @@ Result<void> LegacyPackage::readExportData(std::uint64_t offset, std::span<std::
     std::uint64_t dataSize = getExportDataSize();
     if (offset > dataSize || out.size() > dataSize - offset)
         return fail(ErrorCode::InvalidData, "LegacyPackage.readExportData.range");
+    if (!body.empty()) {
+        std::copy_n(body.begin() + static_cast<std::ptrdiff_t>(offset), out.size(), out.begin());
+        return {};
+    }
     const FileSystem& fileSystem = getProvider().getFiles();
     if (offset < headerFileSize) {
         std::size_t inHeader = static_cast<std::size_t>(std::min<std::uint64_t>(out.size(), headerFileSize - offset));

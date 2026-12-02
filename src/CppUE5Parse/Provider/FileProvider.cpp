@@ -117,10 +117,11 @@ Result<const Package*> FileProvider::loadPackage(FPackageId id, std::stop_token 
 void FileProvider::indexLegacyPackages() const {
     tbb::collaborative_call_once(cache->legacyOnce, [&] {
         std::vector<char> buffer(4096);
+        bool unreal3 = game.game < EGame::GAME_UE4_0;
         for (const FileEntry& file : game.files.getFiles()) {
-            if (!isPackageFileName(game.files.getFileName(file)))
+            if (!unreal3 && !isPackageFileName(game.files.getFileName(file)))
                 continue;
-            std::optional<std::string> name = getLegacyPackageName(game.files.writePath(file, buffer));
+            std::optional<std::string> name = unreal3 ? getUE3PackageName(game.files.getFileName(file)) : getLegacyPackageName(game.files.writePath(file, buffer));
             if (!name)
                 continue;
             auto [found, inserted] = cache->legacyById.try_emplace(FPackageId::fromName(*name).value, static_cast<std::uint32_t>(cache->legacyFiles.size()));
@@ -152,6 +153,12 @@ Result<std::unique_ptr<Package>> FileProvider::readLegacyPackage(std::uint32_t i
     Result<void> read = game.files.readFile(file, 0, bytes, stop);
     if (!read)
         return std::unexpected(read.error());
+    if (game.game < EGame::GAME_UE4_0) {
+        Result<LegacyPackageHeader> header = parseUE3PackageHeader(bytes, cache->legacyNames[index], game.game, game.files.getCodecs());
+        if (!header)
+            return std::unexpected(header.error());
+        return std::make_unique<LegacyPackage>(*this, LegacyPackageFiles{file}, size, std::move(*header));
+    }
     std::vector<char> buffer(4096);
     const std::string_view path = game.files.writePath(file, buffer);
     std::optional<AceCombat7Stream> aceCombat7;
