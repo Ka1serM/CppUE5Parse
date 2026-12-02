@@ -93,10 +93,15 @@ void FTexturePlatformData::SerializeCooked(FArchive& Ar, bool bSerializeMipData)
         Ar.SkipBytes(4);
     if (Game == EGame::GAME_FinalFantasy7Remake && (PackedData & 0xFFFF) == 16384)
         Ar.SkipBytes(3 * 4);
+    //! Dead Island 2 flags a 2D scale with bit 28; without it, bit 29 marks a CPU copy that keeps only the mips.
+    const bool bDeadIsland2Scale = Game == EGame::GAME_DeadIsland2 && (PackedData & (1u << 28)) != 0;
+    const bool bDeadIsland2CpuCopy = Game == EGame::GAME_DeadIsland2 && !bDeadIsland2Scale && (PackedData & (1u << 29)) != 0;
+    if (bDeadIsland2Scale)
+        Ar.SkipBytes(2 * 4);
     //! Monster Hunter Outlanders saves the texture content hash.
     if (Game == EGame::GAME_MonsterHunterOutlanders)
         Ar.SkipBytes(8);
-    if (GetHasOptData() && (Ar.GetGame() < EGame::GAME_UE5_6 || bSerializeMipData)) {
+    if (GetHasOptData() && !bDeadIsland2CpuCopy && (Ar.GetGame() < EGame::GAME_UE5_6 || bSerializeMipData)) {
         if (Game == EGame::GAME_MidnightSuns)
             Ar.SkipBytes(4);
         if (Game == EGame::GAME_Psychonauts2)
@@ -124,7 +129,7 @@ void FTexturePlatformData::SerializeCooked(FArchive& Ar, bool bSerializeMipData)
         Mips[Mips.AddDefaulted()].Serialize(Ar, bSerializeMipData);
     if (Ar.GetGame() >= EGame::GAME_UE4_23)
         Ar << bIsVirtual;
-    if (bIsVirtual)
+    if (bIsVirtual && !bDeadIsland2CpuCopy)
         VTData.Serialize(Ar);
     if (Game == EGame::GAME_AssaultFireFuture) {
         bool bHasGameData = false;

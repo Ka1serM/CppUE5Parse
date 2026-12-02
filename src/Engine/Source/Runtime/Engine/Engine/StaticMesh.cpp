@@ -560,6 +560,44 @@ void FStaticMeshLODResources::Serialize(FArchive& Ar) {
     }
 }
 
+//! Dead Island 2 LODs can announce three platform LODs that follow them; returns whether this one did.
+bool FStaticMeshLODResources::SerializeDeadIsland2(FArchive& Ar) {
+    FStripDataFlags StripFlags(Ar);
+    Ar << Sections << MaxDeviation;
+    Ar.SkipBytes(4);
+    bool bHasPlatformLODs = false;
+    Ar << bHasPlatformLODs;
+    if (bHasPlatformLODs) {
+        Ar.SkipBytes(4);
+        return true;
+    }
+    Ar << bBuffersInlined;
+    if (Ar.IsError() || StripFlags.IsAudioVisualDataStripped())
+        return false;
+    if (bBuffersInlined) {
+        SerializeBuffers(Ar);
+        Ar.SkipBytes(4);
+    } else {
+        FByteBulkData BulkData;
+        BulkData.Serialize(Ar);
+        if (BulkData.GetElementCount() > 0) {
+            Result<std::vector<std::byte>> Bytes = BulkData.Read();
+            if (Bytes) {
+                FMemoryReaderView BufferAr(*Bytes);
+                BufferAr.CopyStateFrom(Ar);
+                SerializeBuffers(BufferAr);
+                if (BufferAr.IsError())
+                    bHasBuffers = false;
+            }
+        }
+        Ar.SkipBytes(8 + 4 * 4 + 2 * 4 + 2 * 4 + 5 * 2 * 4);
+        if (HasTessellation(Ar))
+            Ar.SkipBytes(2 * 4);
+    }
+    Ar.SkipBytes(12);
+    return false;
+}
+
 void FStaticMeshRenderData::SerializeDistanceFields(FArchive& Ar) {
     if (Ar.UEVer() < V4::RENAME_CROUCHMOVESCHARACTERDOWN)
         return;
@@ -751,8 +789,45 @@ void FStaticMeshRenderData::SerializeUndawnLODs(FArchive& Ar) {
     }
 }
 
+//! Dead Island 2 counts platform LODs as LODs, keeps the last of them, and writes one distance field and per-platform screen sizes.
+void FStaticMeshRenderData::SerializeDeadIsland2(FArchive& Ar) {
+    const int32 RecordCount = Ar.ReadCount(16);
+    LODResources.Empty(RecordCount);
+    for (int32 Record = 0; Record < RecordCount && !Ar.IsError();) {
+        FStaticMeshLODResources LOD;
+        Record++;
+        if (LOD.SerializeDeadIsland2(Ar))
+            for (int32 i = 0; i < 3 && Record < RecordCount && !Ar.IsError(); i++, Record++) {
+                LOD = FStaticMeshLODResources();
+                LOD.SerializeDeadIsland2(Ar);
+            }
+        LODResources.Add(std::move(LOD));
+    }
+    Ar << NumInlinedLODs;
+    FStripDataFlags StripFlags(Ar);
+    bool bHasDistanceField = false;
+    if (!StripFlags.IsAudioVisualDataStripped() && !StripFlags.IsClassDataStripped(1))
+        Ar << bHasDistanceField;
+    if (bHasDistanceField)
+        SkipDistanceField4(Ar);
+    Ar << Bounds;
+    if (!Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::TextureStreamingMeshUVChannelData, EGame::GAME_UE4_14))
+        Ar.SkipBytes(4 * MaxStreamingTexCoords + 4);
+    for (int32 i = 0; i < 8; i++) {
+        bool bCooked = false;
+        float Size = 0;
+        Ar << bCooked << Size;
+        if (i < static_cast<int32>(std::size(ScreenSize)))
+            ScreenSize[i] = Size;
+    }
+}
+
 void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
     const EGame Game = Ar.GetGame();
+    if (Game == EGame::GAME_DeadIsland2) {
+        SerializeDeadIsland2(Ar);
+        return;
+    }
     if (bStreamableLODs) {
         SerializeStreamableLODs(Ar);
         if (Game == EGame::GAME_WeHappyFew) {

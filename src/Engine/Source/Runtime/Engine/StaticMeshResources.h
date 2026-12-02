@@ -44,6 +44,7 @@ struct FStaticMeshLODResources {
     FRawStaticIndexBuffer IndexBuffer;
 
     void Serialize(FArchive& Ar);
+    bool SerializeDeadIsland2(FArchive& Ar);
     int32 GetNumVertices() const { return static_cast<int32>(VertexBuffers.PositionVertexBuffer.GetNumVertices()); }
     int32 GetNumTexCoords() const { return static_cast<int32>(VertexBuffers.StaticMeshVertexBuffer.GetNumTexCoords()); }
 
@@ -78,6 +79,7 @@ private:
     void SerializeDistanceFields(FArchive& Ar);
     void SerializeStreamableLODs(FArchive& Ar);
     void SerializeUndawnLODs(FArchive& Ar);
+    void SerializeDeadIsland2(FArchive& Ar);
 };
 
 void SkipWeightedRandomSampler(FArchive& Ar);

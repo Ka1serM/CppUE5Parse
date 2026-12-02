@@ -258,9 +258,23 @@ bool FSetProperty::SameType(const FProperty* Other) const {
     return FProperty::SameType(Other) && ElementProp->SameType(static_cast<const FSetProperty*>(Other)->ElementProp);
 }
 
+namespace {
+
+//! Dead Island 2 writes the property tag of struct elements before tagged sets and maps.
+void SkipDeadIsland2ElementTag(FArchive& Ar, const FProperty* Element) {
+    if (Ar.GetGame() != EGame::GAME_DeadIsland2 || Ar.UseRawPropertySerialization() || Ar.UseUnversionedPropertySerialization()
+        || !Element->IsA<FStructProperty>())
+        return;
+    FPropertyTag Tag;
+    Ar << Tag;
+}
+
+}
+
 void FSetProperty::SerializeItem(FArchive& Ar, void* Value) const {
     FScriptSetHelper Helper(this, Value);
     FDefaultConstructedPropertyElement Element(ElementProp);
+    SkipDeadIsland2ElementTag(Ar, ElementProp);
     //! Ashes of Creation keeps 4 bytes in place of the removed elements.
     if (Ar.UseRawPropertySerialization() && Ar.GetGame() == EGame::GAME_AshesOfCreation)
         Ar.SkipBytes(4);
@@ -357,6 +371,8 @@ bool FMapProperty::SameType(const FProperty* Other) const {
 void FMapProperty::SerializeItem(FArchive& Ar, void* Value) const {
     FScriptMapHelper Helper(this, Value);
     FDefaultConstructedPropertyElement Key(KeyProp);
+    SkipDeadIsland2ElementTag(Ar, KeyProp);
+    SkipDeadIsland2ElementTag(Ar, ValueProp);
     //! Ashes of Creation keeps 4 bytes in place of the removed keys.
     if (Ar.UseRawPropertySerialization() && Ar.GetGame() == EGame::GAME_AshesOfCreation)
         Ar.SkipBytes(4);
