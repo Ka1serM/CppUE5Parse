@@ -11,15 +11,14 @@ namespace ue5parse::runtime {
 
 namespace {
 
+//! UE 5 Early Access and The Matrix Awakens still save textures like UE4.
 bool IsUE4(const FArchive& Ar) {
-    return Ar.GetGame() < EGame::GAME_UE5_0;
+    const EGame Game = Ar.GetGame();
+    return Game < EGame::GAME_UE5_0 || Game == EGame::GAME_UE5_EA_Legacy || Game == EGame::GAME_UE5_EA || Game == EGame::GAME_TheMatrixAwakens;
 }
 
 bool HasAbsoluteSkipOffset(const FArchive& Ar) {
-    const EGame Game = Ar.GetGame();
-    if (Game == EGame::GAME_WutheringWaves)
-        return false;
-    return IsUE4(Ar) || Game == EGame::GAME_UE5_EA_Legacy || Game == EGame::GAME_UE5_EA || Game == EGame::GAME_TheMatrixAwakens;
+    return IsUE4(Ar) && Ar.GetGame() != EGame::GAME_WutheringWaves;
 }
 
 //! Wuthering Waves writes the mip data flag only when the platform data does not start with a pixel format name.
@@ -196,7 +195,7 @@ void UTexture::SerializeCookedPlatformData(FArchive& Ar, bool bSerializeMipData)
             Ar << SkipOffset32;
             SkipOffset = SkipOffset32;
         }
-        //! UE4 and UE5 Early Access store the absolute position in the package file, UE5 and Wuthering Waves the distance from the offset itself.
+        //! UE4 stores the absolute position in the package file, UE5 and Wuthering Waves the distance from the offset itself.
         const int64 Next = HasAbsoluteSkipOffset(Ar) ? SkipOffset - (Ar.GetCookedPosition() - Ar.Tell()) : SkipOffsetPosition + SkipOffset;
         if (Next < SkipOffsetPosition || Next > Ar.TotalSize()) {
             Ar.SetError(ErrorCode::InvalidData, "UTexture.PlatformData.Skip");
