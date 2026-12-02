@@ -140,6 +140,11 @@ void ULandscapeComponent::Serialize(FArchive& Ar) {
         SkipAion2Data(Ar);
         return;
     }
+    if (Ar.GetGame() == EGame::GAME_ArcRaiders) {
+        TArray<FVector> ArcRaidersPositions;
+        TArray<uint32> ArcRaidersPositionIndices;
+        Ar << ArcRaidersPositions << ArcRaidersPositionIndices;
+    }
     if (bCooked)
         SerializeCookedPlatformData(Ar);
 }
