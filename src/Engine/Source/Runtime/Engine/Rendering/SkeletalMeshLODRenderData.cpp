@@ -57,6 +57,22 @@ bool HasRayTracingDataHeader(const FArchive& Ar) {
     return Ar.GetGame() >= EGame::GAME_UE5_6;
 }
 
+//! UE 4.27 adds ray tracing data, which some UE 4.25 and 4.26 games backport.
+bool HasLegacyRayTracingData(const FArchive& Ar) {
+    switch (Ar.GetGame()) {
+    case EGame::GAME_UE4_25_Plus:
+    case EGame::GAME_UE4_26_Plus:
+    case EGame::GAME_HellLetLoose:
+    case EGame::GAME_DarkPicturesAnthologyManofMedan:
+    case EGame::GAME_DarkPicturesAnthologyTheDevilinMe:
+    case EGame::GAME_DarkPicturesAnthologyLittleHope:
+    case EGame::GAME_Back4Blood:
+        return true;
+    default:
+        return Ar.GetGame() >= EGame::GAME_UE4_27;
+    }
+}
+
 //! UE 5.0 replaces the 64-bit cloth index mapping with FClothBufferIndexMapping.
 int32 GetClothIndexMappingSize(const FArchive& Ar) {
     return Ar.GetGame() >= EGame::GAME_UE5_0 ? 12 : 8;
@@ -669,7 +685,7 @@ void FSkeletalMeshLODRenderData::SerializeStreamedData(FArchive& Ar, bool bHasVe
     if (HasRayTracingDataHeader(Ar)) {
         Ar.SkipBytes(RayTracingRawDataHeaderSize);
         SkipBulkSerializedArray(Ar);
-    } else if (Ar.GetGame() >= EGame::GAME_UE4_27 || Ar.GetGame() == EGame::GAME_UE4_25_Plus) {
+    } else if (HasLegacyRayTracingData(Ar)) {
         SkipArray(Ar, 1);
     }
     if (Ar.CustomVerAtLeast(FUE5SpecialProjectStreamObjectVersion::GUID, FUE5SpecialProjectStreamObjectVersion::SerializeSkeletalMeshMorphTargetRenderData,
