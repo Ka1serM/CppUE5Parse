@@ -97,6 +97,7 @@ bool hasGameDecryption(EGame game) {
     case EGame::GAME_ArcRaiders:
     case EGame::GAME_Rennsport:
     case EGame::GAME_ArenaBreakoutInfinite:
+    case EGame::GAME_ArenaBreakoutMobile:
     case EGame::GAME_eBaseballProSpirit:
     case EGame::GAME_MonsterHunterOutlanders:
     case EGame::GAME_MisaOnline:
@@ -340,7 +341,10 @@ Result<void> AesDecryptor::decryptGame(const DecryptRequest& request, std::size_
         decryptArcRaiders(data, keys[keyIndex], isIndexPart(request.part));
         return {};
     case EGame::GAME_ArenaBreakoutInfinite:
-        decryptArenaBreakoutInfinite(data, keys[keyIndex], isIndexPart(request.part));
+        decryptArenaBreakoutInfinite(data, keys[keyIndex], isIndexPart(request.part), false);
+        return {};
+    case EGame::GAME_ArenaBreakoutMobile:
+        decryptArenaBreakoutInfinite(data, AesKey{}, isIndexPart(request.part), true);
         return {};
     case EGame::GAME_Rennsport:
         decryptRennsport(data, keys[keyIndex], request.part, request.chain);

@@ -1,4 +1,5 @@
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -690,4 +691,39 @@ TEST(valorantSourceFooterReachesPakKeyBlock) {
     auto badInfo = ue5parse::readPakInfo(badSize, EGame::GAME_ValorantSource);
     REQUIRE(!badInfo);
     CHECK(std::string_view(badInfo.error().where) == "readValorantSourcePakKey.range");
+}
+
+TEST(arenaBreakoutFootersFindTheIndex) {
+    auto encode = [](std::uint64_t value, std::uint64_t finalXor) { return std::rotl(value ^ finalXor, 23) ^ 0xD72CAC4E59907DA0; };
+    Bytes infinite;
+    infinite.fill(100, 0);
+    infinite.fill(16, 0);
+    infinite.put<std::int32_t>(11);
+    infinite.put<std::uint32_t>(0x53647586);
+    infinite.put<std::uint8_t>(0);
+    infinite.fill(20, 0);
+    infinite.put<std::uint64_t>(encode(10, 0xD3A512));
+    infinite.put<std::uint64_t>(encode(20, 0xB640093C));
+    infinite.fill(5 * 32, 0);
+    MemorySource infiniteSource("Test_P.pak", infinite.data);
+    auto infiniteInfo = ue5parse::readPakInfo(infiniteSource, EGame::GAME_ArenaBreakoutInfinite);
+    REQUIRE(infiniteInfo);
+    CHECK(infiniteInfo->indexOffset == 10);
+    CHECK(infiniteInfo->indexSize == 20);
+
+    Bytes mobile;
+    mobile.fill(100, 0);
+    mobile.put<std::uint32_t>(0x53647586);
+    mobile.put<std::uint8_t>(0);
+    mobile.put<std::int64_t>(30);
+    mobile.put<std::int64_t>(40);
+    mobile.fill(20, 0);
+    mobile.put<std::int32_t>(11);
+    mobile.fill(5 * 32, 0);
+    MemorySource mobileSource("Test_P.pak", mobile.data);
+    auto mobileInfo = ue5parse::readPakInfo(mobileSource, EGame::GAME_ArenaBreakoutMobile);
+    REQUIRE(mobileInfo);
+    CHECK(mobileInfo->indexOffset == 40);
+    CHECK(mobileInfo->indexSize == 30);
+    CHECK(mobileInfo->footerSize == 205);
 }

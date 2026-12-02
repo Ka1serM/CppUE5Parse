@@ -92,6 +92,7 @@ constexpr std::size_t sizeDreamStar = size8a + 10;
 constexpr std::size_t sizeRennsport = size8a + 16;
 constexpr std::size_t sizeQQ = size8a + 26;
 constexpr std::size_t sizeDeadByDaylight = size8a + 32;
+constexpr std::size_t sizeArenaBreakoutMobile = 205;
 constexpr std::size_t sizeDuneAwakening = 261;
 constexpr std::size_t sizeKartRiderDrift = 397;
 
@@ -115,6 +116,7 @@ constexpr std::size_t back4BloodFooterSizes[] = {size9};
 constexpr std::size_t gangstarFooterSizes[] = {size8a};
 constexpr std::size_t rocoKingdomWorldFooterSizes[] = {size9, size8a};
 constexpr std::size_t valorantSourceFooterSizes[] = {valorantSourceFooterSize};
+constexpr std::size_t arenaBreakoutMobileFooterSizes[] = {sizeArenaBreakoutMobile, size8a};
 
 std::span<const std::size_t> getGameFooterSizes(EGame game) {
     switch (game) {
@@ -158,6 +160,8 @@ std::span<const std::size_t> getGameFooterSizes(EGame game) {
         return rocoKingdomWorldFooterSizes;
     case EGame::GAME_ValorantSource:
         return valorantSourceFooterSizes;
+    case EGame::GAME_ArenaBreakoutMobile:
+        return arenaBreakoutMobileFooterSizes;
     case EGame::GAME_KartRiderDrift:
         return kartRiderDriftFooterSizes;
     case EGame::GAME_DuneAwakening:
@@ -175,6 +179,7 @@ std::size_t getGameFooterMethodCount(std::size_t size) {
     case sizeDeadByDaylight:
     case sizeRennsport:
     case sizeArkSurvivalAscended:
+    case sizeArenaBreakoutMobile:
     case valorantSourceFooterSize:
         return 5;
     case size8v1:
@@ -200,6 +205,8 @@ constexpr std::uint32_t magicRacingMaster = 0x9a51da3f;
 constexpr std::uint32_t magicCrystalOfAtlan = 0x22ce976a;
 constexpr std::uint32_t magicPromiseMascotAgency = 0x11adde11;
 constexpr std::uint32_t magicArenaBreakoutInfinite = 0x53647586;
+//! The Chinese Arena Breakout Mobile adds one to the low byte of this magic for each new encryption.
+constexpr std::uint32_t magicArenaBreakoutMobile = 0x57647500;
 constexpr std::uint32_t magicAssaultFireFuture = 0x4F6FAE86;
 constexpr std::uint32_t magicDuneAwakening = 0xA590ED1E;
 constexpr std::uint32_t magicBack4Blood = 0x18772;
@@ -363,14 +370,36 @@ std::optional<FPakInfo> readGameFooter(std::span<const std::byte> footer, EGame 
     }
     case EGame::GAME_ArenaBreakoutInfinite:
         info.encryptionKeyGuid = reader.read<FGuid>();
+        fields.version = reader.read<std::int32_t>();
         if (reader.read<std::uint32_t>() != magicArenaBreakoutInfinite)
             return std::nullopt;
         info.encryptedIndex = reader.read<std::uint8_t>() != 0;
-        fields.indexSize = reader.read<std::int64_t>();
-        fields.indexOffset = reader.read<std::int64_t>();
+        reader.skip(20);
+        fields.indexOffset = decodeArenaBreakoutInfiniteIndexInfo(reader.read<std::uint64_t>(), 0xD3A512);
+        fields.indexSize = decodeArenaBreakoutInfiniteIndexInfo(reader.read<std::uint64_t>(), 0xB640093C);
+        break;
+    case EGame::GAME_ArenaBreakoutMobile: {
+        magic = reader.read<std::uint32_t>();
+        info.encryptedIndex = reader.read<std::uint8_t>() != 0;
+        if (magic == magicArenaBreakoutInfinite) {
+            fields.indexSize = reader.read<std::int64_t>();
+            fields.indexOffset = reader.read<std::int64_t>();
+        } else if ((magic & 0xFFFFFF00) == magicArenaBreakoutMobile) {
+            std::span<const std::byte> stored = reader.readBytes(16);
+            if (reader.hasFailed())
+                return std::nullopt;
+            Result<ArenaBreakoutMobileIndexInfo> index = decryptArenaBreakoutMobileIndexInfo(stored.first<16>(), static_cast<std::uint8_t>(magic & 0xFF));
+            if (!index)
+                return std::nullopt;
+            fields.indexOffset = index->offset;
+            fields.indexSize = index->size;
+        } else {
+            return std::nullopt;
+        }
         reader.skip(20);
         fields.version = reader.read<std::int32_t>();
         break;
+    }
     case EGame::GAME_DragonQuestXI:
         info.encryptedIndex = reader.read<std::uint8_t>() != 0;
         if (reader.read<std::uint32_t>() != FPakInfo::magic)
@@ -1138,7 +1167,7 @@ Result<std::uint32_t> readPakEntry(ByteReader& reader, const FPakInfo& info, Pak
 
 bool needsEntryPath(EGame game) {
     return game == EGame::GAME_MarvelRivals || game == EGame::GAME_TamasShadowveil || game == EGame::GAME_WutheringWaves || game == EGame::GAME_OperationApocalypse || game == EGame::GAME_MindsEye
-           || game == EGame::GAME_ArenaBreakoutInfinite || game == EGame::GAME_Snowbreak || game == EGame::GAME_Strinova
+           || game == EGame::GAME_ArenaBreakoutInfinite || game == EGame::GAME_ArenaBreakoutMobile || game == EGame::GAME_Snowbreak || game == EGame::GAME_Strinova
            || game == EGame::GAME_NevernessToEverness || game == EGame::GAME_GameForPeace;
 }
 
@@ -1153,6 +1182,7 @@ void applyEntryPath(const FPakInfo& info, std::string_view path, FPakEntry& entr
         entry.encryptedLimit = 0x1000;
         return;
     case EGame::GAME_ArenaBreakoutInfinite:
+    case EGame::GAME_ArenaBreakoutMobile:
         entry.customData = static_cast<std::uint8_t>(getArenaBreakoutInfiniteFile(path));
         return;
     case EGame::GAME_Snowbreak:
@@ -1346,6 +1376,10 @@ bool isPubgMobile(EGame game) {
     return game == EGame::GAME_PUBGMobile || game == EGame::GAME_PUBGLite;
 }
 
+bool isArenaBreakout(EGame game) {
+    return game == EGame::GAME_ArenaBreakoutInfinite || game == EGame::GAME_ArenaBreakoutMobile;
+}
+
 //! These games keep the key of each pak inside the pak, so they need no user key.
 bool hasOwnPakKey(EGame game) {
     return isPubgMobile(game) || game == EGame::GAME_ValorantSource;
@@ -1509,7 +1543,7 @@ std::uint64_t PakFile::getFileSize(std::size_t index, std::string_view fileName)
             return entry.uncompressedSize;
         return getGameForPeaceIniSize(start, entry.uncompressedSize);
     }
-    if (info.game != EGame::GAME_ArenaBreakoutInfinite || entry.customData != static_cast<std::uint8_t>(ArenaBreakoutInfiniteFile::Ini) || entry.uncompressedSize < 8)
+    if (!isArenaBreakout(info.game) || entry.customData != static_cast<std::uint8_t>(ArenaBreakoutInfiniteFile::Ini) || entry.uncompressedSize < 8)
         return entry.uncompressedSize;
     std::array<std::byte, 8> start{};
     if (!readStored(index, 0, start, {}))
@@ -1520,7 +1554,7 @@ std::uint64_t PakFile::getFileSize(std::size_t index, std::string_view fileName)
 Result<void> PakFile::read(std::size_t entryIndex, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop, std::string_view fileName) const {
     if (info.game == EGame::GAME_RocoKingdomWorld && entryIndex < entries.entries.size())
         return readRocoKingdomWorld(entryIndex, offset, output, stop, fileName);
-    if (info.game == EGame::GAME_ArenaBreakoutInfinite && entryIndex < entries.entries.size()
+    if (isArenaBreakout(info.game) && entryIndex < entries.entries.size()
         && entries.entries[entryIndex].customData != static_cast<std::uint8_t>(ArenaBreakoutInfiniteFile::Other))
         return readArenaBreakoutInfinite(entryIndex, offset, output, stop);
     if (hasFileTransform(info.game) && entryIndex < entries.entries.size() && entries.entries[entryIndex].customData == transformedFile) {
@@ -1590,12 +1624,12 @@ Result<void> PakFile::readArenaBreakoutInfinite(std::size_t entryIndex, std::uin
     if (!read)
         return read;
     if (kind == ArenaBreakoutInfiniteFile::Ini && file.size() >= 8) {
-        Result<std::vector<std::byte>> decrypted = decryptArenaBreakoutInfiniteIni(file);
+        Result<std::vector<std::byte>> decrypted = decryptArenaBreakoutInfiniteIni(file, info.game == EGame::GAME_ArenaBreakoutMobile);
         if (!decrypted)
             return std::unexpected(decrypted.error());
         file = std::move(*decrypted);
     } else if (kind == ArenaBreakoutInfiniteFile::Lua && file.size() >= 12) {
-        Result<void> decrypted = decryptArenaBreakoutInfiniteLua(file);
+        Result<void> decrypted = decryptArenaBreakoutInfiniteLua(file, info.game == EGame::GAME_ArenaBreakoutMobile);
         if (!decrypted)
             return decrypted;
     }
