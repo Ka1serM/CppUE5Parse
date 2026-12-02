@@ -27,9 +27,10 @@ struct ZenPackageHeader {
     std::vector<FPackageId> importedPackages;
     std::vector<FName> importedPackageNames;
     std::vector<std::uint64_t> publicExportHashes;
+    bool exportHashInImportIndex = false;
 };
 
-std::uint32_t peekZenHeaderSize(std::span<const std::byte> summary);
+std::uint32_t peekZenHeaderSize(std::span<const std::byte> summary, EGame game);
 
 Result<ZenPackageHeader> parseZenPackageHeader(std::span<const std::byte> bytes, EGame game, const PackageStoreEntry* storeEntry,
                                                std::span<const FName> globalNames);
@@ -65,6 +66,7 @@ private:
     std::vector<FPackageId> importedPackages;
     std::vector<FName> importedPackageNames;
     std::vector<std::uint64_t> publicExportHashes;
+    bool exportHashInImportIndex;
     std::unique_ptr<std::atomic<const Package*>[]> imported;
     std::unique_ptr<HashLookup> hashLookup;
 };

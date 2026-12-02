@@ -211,7 +211,7 @@ int inspectPackages(const char* folder, EGame engine, const char* key, const cha
         printError("script objects", scripts.error());
         return 1;
     }
-    Result<PackageStore> store = readPackageStore(*files);
+    Result<PackageStore> store = readPackageStore(*files, engine);
     if (!store) {
         printError("package store", store.error());
         return 1;
@@ -227,7 +227,7 @@ int inspectPackages(const char* folder, EGame engine, const char* key, const cha
         Result<void> read = files->readChunk(location, 0, summary);
         if (!read)
             return std::unexpected(read.error());
-        std::uint32_t headerSize = peekZenHeaderSize(summary);
+        std::uint32_t headerSize = peekZenHeaderSize(summary, engine);
         if (headerSize > chunkSize)
             return fail(ErrorCode::InvalidData, "headerSize");
         std::vector<std::byte> bytes(headerSize);
@@ -338,7 +338,7 @@ int inspectExports(const char* folder, EGame engine, const char* usmap, const ch
     }
     Result<Mappings> mappings = readMappings(**usmapFile, codecs);
     Result<ScriptObjects> scripts = readScriptObjects(*files);
-    Result<PackageStore> store = readPackageStore(*files);
+    Result<PackageStore> store = readPackageStore(*files, engine);
     if (!mappings || !scripts || !store) {
         std::printf("setup failed\n");
         return 1;
@@ -370,7 +370,7 @@ int inspectExports(const char* folder, EGame engine, const char* usmap, const ch
         std::vector<std::byte> chunk(files->getChunkSize(location));
         if (!files->readChunk(location, 0, chunk))
             return;
-        std::uint32_t headerSize = peekZenHeaderSize(chunk);
+        std::uint32_t headerSize = peekZenHeaderSize(chunk, engine);
         if (headerSize > chunk.size())
             return;
         Result<ZenPackageHeader> header =
@@ -488,7 +488,7 @@ int inspectObject(const char* folder, EGame engine, const char* usmap, const cha
         return 1;
     Result<Mappings> mappings = readMappings(**usmapFile, codecs);
     Result<ScriptObjects> scripts = readScriptObjects(*files);
-    Result<PackageStore> store = readPackageStore(*files);
+    Result<PackageStore> store = readPackageStore(*files, engine);
     if (!mappings || !scripts || !store)
         return 1;
     FPackageId id = FPackageId::fromName(packagePath);
@@ -498,7 +498,7 @@ int inspectObject(const char* folder, EGame engine, const char* usmap, const cha
     std::vector<std::byte> chunk(files->getChunkSize(*location));
     if (!files->readChunk(*location, 0, chunk))
         return 1;
-    std::uint32_t headerSize = peekZenHeaderSize(chunk);
+    std::uint32_t headerSize = peekZenHeaderSize(chunk, engine);
     Result<ZenPackageHeader> header =
         parseZenPackageHeader(std::span<const std::byte>(chunk).first(headerSize), engine, store->find(location->archive, id), scripts->getNames());
     if (!header)

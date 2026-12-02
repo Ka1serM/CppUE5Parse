@@ -671,6 +671,11 @@ constexpr FPackageFileVersion getEnginePackageFileVersion(const EGame game) {
     return FPackageFileVersion{latestUE4, 0};
 }
 
+//! UE 5.0 Early Access before the IoStore update writes the first zen package and container header format.
+constexpr bool usesEarlyAccessZenFormat(const EGame game) {
+    return game == EGame::GAME_UE5_EA_Legacy || game == EGame::GAME_TheMatrixAwakens;
+}
+
 //! The name is the enum name, as CUE4Parse writes it; settings files save it.
 struct GamePreset {
     EGame game;
@@ -849,13 +854,10 @@ inline constexpr std::array gamePresets{
     GamePreset{EGame::GAME_UE5_0, "GAME_UE5_0", "Unreal Engine 5.0"},
     GamePreset{EGame::GAME_MeetYourMaker, "GAME_MeetYourMaker", "Meet Your Maker"},
     GamePreset{EGame::GAME_BlackMythWukong, "GAME_BlackMythWukong", "Black Myth: Wukong"},
-    GamePreset{EGame::GAME_UE5_EA_Legacy, "GAME_UE5_EA_Legacy", "Unreal Engine 5.0 Early Access (before the IoStore update)"},
-    GamePreset{EGame::GAME_TheMatrixAwakens, "GAME_TheMatrixAwakens", "The Matrix Awakens"},
-    GamePreset{
-        EGame::GAME_UE5_EA,
-        "GAME_UE5_EA",
-        "Unreal Engine 5.0 Early Access",
-        {static_cast<std::int32_t>(EUnrealEngineObjectUE4Version::AUTOMATIC_VERSION), static_cast<std::int32_t>(EUnrealEngineObjectUE5Version::PAYLOAD_TOC)}},
+    //! UE 5.0 Early Access has no EUnrealEngineObjectUE5Version.
+    GamePreset{EGame::GAME_UE5_EA_Legacy, "GAME_UE5_EA_Legacy", "Unreal Engine 5.0 Early Access (before the IoStore update)", {static_cast<std::int32_t>(EUnrealEngineObjectUE4Version::AUTOMATIC_VERSION), 0}},
+    GamePreset{EGame::GAME_TheMatrixAwakens, "GAME_TheMatrixAwakens", "The Matrix Awakens", {static_cast<std::int32_t>(EUnrealEngineObjectUE4Version::AUTOMATIC_VERSION), 0}},
+    GamePreset{EGame::GAME_UE5_EA, "GAME_UE5_EA", "Unreal Engine 5.0 Early Access", {static_cast<std::int32_t>(EUnrealEngineObjectUE4Version::AUTOMATIC_VERSION), 0}},
     GamePreset{EGame::GAME_UE5_1, "GAME_UE5_1", "Unreal Engine 5.1"},
     GamePreset{EGame::GAME_3on3FreeStyleRebound, "GAME_3on3FreeStyleRebound", "3on3 FreeStyle: Rebound"},
     GamePreset{EGame::GAME_Placeholder, "GAME_Placeholder", "Placeholder"},

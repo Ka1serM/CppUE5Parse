@@ -64,7 +64,7 @@ public:
     std::span<const ArchiveProblem> getProblems() const { return problems; }
 
 private:
-    friend Result<PackageStore> readPackageStore(const FileSystem& files, std::stop_token stop);
+    friend Result<PackageStore> readPackageStore(const FileSystem& files, EGame game, std::stop_token stop);
     struct Container;
 
     std::vector<std::unique_ptr<Container>> containers;
@@ -72,6 +72,6 @@ private:
     std::vector<ArchiveProblem> problems;
 };
 
-Result<PackageStore> readPackageStore(const FileSystem& files, std::stop_token stop = {});
+Result<PackageStore> readPackageStore(const FileSystem& files, EGame game, std::stop_token stop = {});
 
 }

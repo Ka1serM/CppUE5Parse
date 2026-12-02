@@ -104,7 +104,22 @@ const PackageStoreEntry* PackageStore::find(std::uint32_t archive, FPackageId id
 
 namespace {
 
-Result<void> readStoreEntries(ByteReader& reader, EIoContainerHeaderVersion version, std::vector<PackageStoreEntry>& entries,
+struct StoreEntryLayout {
+    std::size_t size;
+    std::int64_t exportCountOffset;
+    std::size_t importsOffset;
+};
+
+StoreEntryLayout getStoreEntryLayout(EIoContainerHeaderVersion version, bool bEarlyAccess) {
+    //! An early access entry starts with the export bundles size and ends with the shader map hashes.
+    if (bEarlyAccess)
+        return {40, 8, 24};
+    if (version < EIoContainerHeaderVersion::NoExportInfo)
+        return {24, 0, 8};
+    return {16, -1, 0};
+}
+
+Result<void> readStoreEntries(ByteReader& reader, StoreEntryLayout layout, std::vector<PackageStoreEntry>& entries,
                               std::vector<std::pair<std::size_t, std::size_t>>& importRanges, std::vector<FPackageId>& imports,
                               ankerl::unordered_dense::map<std::uint64_t, std::uint32_t, IdHash>& byId) {
     std::uint32_t idCount = reader.readCount(sizeof(FPackageId));
@@ -114,21 +129,20 @@ Result<void> readStoreEntries(ByteReader& reader, EIoContainerHeaderVersion vers
     if (reader.hasFailed())
         return std::unexpected(reader.getError());
 
-    std::size_t entrySize = version < EIoContainerHeaderVersion::NoExportInfo ? 24 : 16;
-    if (std::size_t(idCount) * entrySize > blob.size())
+    if (std::size_t(idCount) * layout.size > blob.size())
         return fail(ErrorCode::InvalidData, "readPackageStore.entries");
     std::size_t first = entries.size();
     entries.resize(first + idCount);
     importRanges.resize(first + idCount);
     byId.reserve(byId.size() + idCount);
     for (std::uint32_t i = 0; i < idCount; i++) {
-        std::size_t at = std::size_t(i) * entrySize;
+        std::size_t at = std::size_t(i) * layout.size;
         PackageStoreEntry& entry = entries[first + i];
-        if (version < EIoContainerHeaderVersion::NoExportInfo) {
-            std::memcpy(&entry.exportCount, blob.data() + at, 4);
-            std::memcpy(&entry.exportBundleCount, blob.data() + at + 4, 4);
-            at += 8;
+        if (layout.exportCountOffset >= 0) {
+            std::memcpy(&entry.exportCount, blob.data() + at + layout.exportCountOffset, 4);
+            std::memcpy(&entry.exportBundleCount, blob.data() + at + layout.exportCountOffset + 4, 4);
         }
+        at += layout.importsOffset;
         std::int32_t count;
         std::int32_t offset;
         std::memcpy(&count, blob.data() + at, 4);
@@ -152,7 +166,8 @@ Result<void> readStoreEntries(ByteReader& reader, EIoContainerHeaderVersion vers
 
 }
 
-Result<PackageStore> readPackageStore(const FileSystem& files, std::stop_token stop) {
+Result<PackageStore> readPackageStore(const FileSystem& files, EGame game, std::stop_token stop) {
+    const bool bEarlyAccess = usesEarlyAccessZenFormat(game);
     PackageStore store;
     std::size_t archiveCount = files.getArchiveCount();
     store.containers.resize(archiveCount);
@@ -178,8 +193,9 @@ Result<PackageStore> readPackageStore(const FileSystem& files, std::stop_token s
         }
 
         ByteReader reader{container->data};
-        std::uint32_t signature = reader.read<std::uint32_t>();
-        EIoContainerHeaderVersion version = static_cast<EIoContainerHeaderVersion>(reader.read<std::uint32_t>());
+        //! The early access container header has no signature and no version.
+        std::uint32_t signature = bEarlyAccess ? containerHeaderSignature : reader.read<std::uint32_t>();
+        EIoContainerHeaderVersion version = bEarlyAccess ? EIoContainerHeaderVersion::Initial : static_cast<EIoContainerHeaderVersion>(reader.read<std::uint32_t>());
         reader.skip(8);
         if (!reader.hasFailed() && version < EIoContainerHeaderVersion::OptionalSegmentPackages)
             reader.skip(4);
@@ -196,9 +212,10 @@ Result<PackageStore> readPackageStore(const FileSystem& files, std::stop_token s
             return;
         }
         std::vector<std::pair<std::size_t, std::size_t>> ranges;
-        Result<void> main = readStoreEntries(reader, version, container->entries, ranges, container->imports, container->byId);
+        const StoreEntryLayout layout = getStoreEntryLayout(version, bEarlyAccess);
+        Result<void> main = readStoreEntries(reader, layout, container->entries, ranges, container->imports, container->byId);
         if (main && version >= EIoContainerHeaderVersion::OptionalSegmentPackages)
-            main = readStoreEntries(reader, version, container->entries, ranges, container->imports, container->byId);
+            main = readStoreEntries(reader, layout, container->entries, ranges, container->imports, container->byId);
         if (!main) {
             errors[archiveIndex] = main.error();
             return;
