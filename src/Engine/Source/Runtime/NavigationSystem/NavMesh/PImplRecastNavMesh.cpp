@@ -175,6 +175,8 @@ void FPImplRecastNavMesh::SerializeRecastMeshTile(FArchive& Ar, uint32 NavMeshVe
         for (uint16& Nei : P.neis)
             Ar << Nei;
         Ar << P.flags << P.vertCount << P.areaAndtype;
+        if (Ar.GetGame() == EGame::GAME_NeedForSpeedMobile)
+            Ar.SkipBytes(16);
     });
     SerializeElements(Ar, SizeInfo.DetailMeshCount, Tile.DetailMeshes, [&](dtPolyDetail& DM) {
         if (HasLargeWorldCoordinates(Ar)) {
