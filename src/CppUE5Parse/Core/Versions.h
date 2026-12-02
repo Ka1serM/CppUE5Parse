@@ -295,6 +295,47 @@ enum class EGame : std::uint32_t {
     GAME_UE6_LATEST = GAME_UE6_0,
 };
 
+//! Only the UE3 versions that a reader checks; the values are those of Unreal Engine 3.
+enum class EUnrealEngineObjectUE3Version : std::int32_t {
+    Release40 = 40,
+    Release47 = 47,
+    Release50 = 50,
+    Release51 = 51,
+    Release52 = 52,
+    Release55 = 55,
+    Release57 = 57,
+    Release58 = 58,
+    Release64 = 64,
+    DeprecatedHeritageTable = 68,
+    AddedComponentMapToExports = 178,
+    AddedStateStackToUStateFrame = 189,
+    Use64BitFlag = 195,
+    AddedArcheType = 220,
+    REMOVE_SIZE_VJOINTPOS = 224,
+    PACKAGEFILESUMMARY_CHANGE = 245,
+    FOBJECTEXPORT_EXPORTFLAGS = 247,
+    MOVED_EXPORTIMPORTMAPS_ADDED_TOTALHEADERSIZE = 249,
+    FIXED_COMPONENT_TEMPLATES = 267,
+    FOLDER_ADDED = 269,
+    PACKAGEFILESUMMARY_CHANGE_COOK_VER_ADDED = 277,
+    LINKERFREE_PACKAGEMAP = 322,
+    ADDED_PACKAGE_COMPRESSION_SUPPORT = 334,
+    ADDED_LINKER_DEPENDENCIES = 415,
+    AddedPackageFlags = 475,
+    AddedPackageSource = 482,
+    ADDITIONAL_COOK_PACKAGE_SUMMARY = 516,
+    REMOVED_COMPONENT_MAP = 543,
+    REDUCED_STATEFRAME_LATENTACTION_SIZE = 566,
+    ASSET_THUMBNAILS_IN_PACKAGES = 584,
+    ADDED_CROSSLEVEL_REFERENCES = 623,
+    BYTEPROP_SERIALIZE_ENUM = 633,
+    PROPERTYTAG_BOOL_OPTIMIZATION = 673,
+    REDUCED_PROBEMASK_REMOVED_IGNOREMASK = 691,
+    TEXTURE_PREALLOCATION = 767,
+    LegacyUE3Version = 864,
+    AUTOMATIC_VERSION = 867,
+};
+
 enum class EUnrealEngineObjectUE4Version : std::int32_t {
     OLDEST_LOADABLE_PACKAGE = 214,
     BLUEPRINT_VARS_NOT_READ_ONLY,
@@ -633,9 +674,14 @@ enum class EUnrealEngineObjectUE5Version : std::int32_t {
     AUTOMATIC_VERSION = AUTOMATIC_VERSION_PLUS_ONE - 1,
 };
 
+//! A UE4 or UE5 package counts as the last UE3 version, as CUE4Parse does, so UE3 checks pass for it.
 struct FPackageFileVersion {
     std::int32_t fileVersionUE4 = 0;
     std::int32_t fileVersionUE5 = 0;
+    std::int32_t fileVersionUE3 = static_cast<std::int32_t>(EUnrealEngineObjectUE3Version::LegacyUE3Version);
+
+    constexpr auto operator<=>(EUnrealEngineObjectUE3Version version) const { return fileVersionUE3 <=> static_cast<std::int32_t>(version); }
+    constexpr bool operator==(EUnrealEngineObjectUE3Version version) const { return fileVersionUE3 == static_cast<std::int32_t>(version); }
 
     constexpr auto operator<=>(EUnrealEngineObjectUE4Version version) const { return fileVersionUE4 <=> static_cast<std::int32_t>(version); }
     constexpr auto operator<=>(EUnrealEngineObjectUE5Version version) const { return fileVersionUE5 <=> static_cast<std::int32_t>(version); }
@@ -646,6 +692,13 @@ struct FPackageFileVersion {
 
 constexpr FPackageFileVersion getEnginePackageFileVersion(const EGame game) {
     constexpr std::int32_t latestUE4 = static_cast<std::int32_t>(EUnrealEngineObjectUE4Version::AUTOMATIC_VERSION);
+    if (game < EGame::GAME_UE4_0) {
+        if (game == EGame::GAME_DirtyBomb)
+            return FPackageFileVersion{0, 0, 840};
+        if (game == EGame::GAME_LifeIsStrange)
+            return FPackageFileVersion{0, 0, 832};
+        return FPackageFileVersion{0, 0, static_cast<std::int32_t>(EUnrealEngineObjectUE3Version::AUTOMATIC_VERSION)};
+    }
     if (game >= EGame::GAME_UE5_0) {
         using V = EUnrealEngineObjectUE5Version;
         const auto ue5 = [](V version) { return FPackageFileVersion{latestUE4, static_cast<std::int32_t>(version)}; };
@@ -996,7 +1049,7 @@ inline std::optional<EGame> parseGame(const std::string_view text) {
     if (majorError != std::errc() || afterMajor == end || *afterMajor != '.')
         return std::nullopt;
     const auto [afterMinor, minorError] = std::from_chars(afterMajor + 1, end, minor);
-    if (minorError != std::errc() || (afterMinor != end && *afterMinor != '.') || major < 4 || major > 5 || minor > 0xff)
+    if (minorError != std::errc() || (afterMinor != end && *afterMinor != '.') || major < 3 || major > 5 || minor > 0xff)
         return std::nullopt;
     const auto game = static_cast<EGame>((major << 24) + (minor << 16));
     if (std::ranges::find(gamePresets, game, &GamePreset::game) == gamePresets.end())

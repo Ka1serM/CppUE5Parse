@@ -174,7 +174,8 @@ Result<ZenPackageHeader> parseZenPackageHeader(std::span<const std::byte> data, 
     common.fileVersion = getPackageFileVersion(game);
     if (summary.hasVersioningInfo != 0) {
         reader.skip(sizeof(std::uint32_t));
-        common.fileVersion = reader.read<FPackageFileVersion>();
+        common.fileVersion.fileVersionUE4 = reader.read<std::int32_t>();
+        common.fileVersion.fileVersionUE5 = reader.read<std::int32_t>();
         reader.skip(sizeof(std::int32_t));
         common.customVersions.resize(reader.readCount(sizeof(FCustomVersion)));
         for (FCustomVersion& customVersion : common.customVersions)
