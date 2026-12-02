@@ -1,5 +1,7 @@
 #include "CppUE5Parse/GameTypes/FinalFantasy7Rebirth/FinalFantasy7RebirthMesh.h"
 
+#include <cmath>
+
 #include "CppUE5Parse/Core/ByteReader.h"
 
 namespace ue5parse {
@@ -100,6 +102,45 @@ Result<std::optional<FinalFantasy7RebirthIndexBuffer>> decodeFinalFantasy7Rebirt
         buffer.indices.insert(buffer.indices.end(), all.begin() + static_cast<std::ptrdiff_t>(begin), all.begin() + static_cast<std::ptrdiff_t>(end));
     }
     return buffer;
+}
+
+namespace {
+
+using Vector3 = std::array<float, 3>;
+
+Vector3 safeNormal(Vector3 vector) {
+    float lengthSquared = vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2];
+    if (lengthSquared < 1e-8f)
+        return {};
+    float scale = 1.0f / std::sqrt(lengthSquared);
+    return {vector[0] * scale, vector[1] * scale, vector[2] * scale};
+}
+
+}
+
+DecodedTangents decodeFinalFantasy7RebirthTangents(std::uint32_t packed) {
+    constexpr std::uint32_t componentMask = 0x3FF;
+    float u = static_cast<float>(packed & componentMask) / componentMask;
+    float v = static_cast<float>(packed >> 10 & componentMask) / componentMask;
+    float x = u - v;
+    float y = u + v - 1.0f;
+    float z = 1.0f - std::abs(x) - std::abs(y);
+    Vector3 normal = safeNormal({x, y, (packed & 1u << 30) != 0 ? z : -z});
+
+    float sign = normal[2] >= 0.0f ? -1.0f : 1.0f;
+    float a = 1.0f / (normal[2] - sign);
+    Vector3 basisX = {1.0f + sign * normal[0] * normal[0] * a, sign * normal[0] * normal[1] * a, sign * normal[0]};
+    Vector3 basisY = {normal[0] * normal[1] * a, sign + normal[1] * normal[1] * a, normal[1]};
+    std::uint32_t angle = packed >> 20 & componentMask;
+    float t = static_cast<float>(angle & 0xFF) / 255.0f;
+    Vector3 direction = safeNormal({(angle & 0x100) != 0 ? t : -t, (angle & 0x200) != 0 ? 1.0f - t : -(1.0f - t), 0.0f});
+    Vector3 tangent = safeNormal({basisX[0] * direction[0] + basisY[0] * direction[1], basisX[1] * direction[0] + basisY[1] * direction[1],
+                                  basisX[2] * direction[0] + basisY[2] * direction[1]});
+
+    DecodedTangents tangents;
+    tangents.tangentX = {tangent[0], tangent[1], tangent[2], 0.0f};
+    tangents.tangentZ = {normal[0], normal[1], normal[2], (packed & 1u << 31) != 0 ? 1.0f : -1.0f};
+    return tangents;
 }
 
 }

@@ -14,6 +14,7 @@
 #include "CppUE5Parse/GameTypes/AceCombat7/AceCombat7Decrypt.h"
 #include "CppUE5Parse/GameTypes/ArenaBreakoutInfinite/ArenaBreakoutInfiniteAes.h"
 #include "CppUE5Parse/GameTypes/FinalFantasy7Rebirth/FinalFantasy7RebirthMesh.h"
+#include "CppUE5Parse/GameTypes/HonorOfKingsWorld/HonorOfKingsWorldTangents.h"
 #include "CppUE5Parse/GameTypes/InZOI/InZOIPakInfo.h"
 #include "CppUE5Parse/GameTypes/PropertyTypeGuesses.h"
 #include "CppUE5Parse/GameTypes/RocoKingdomWorld/RocoKingdomWorldMorphTarget.h"
@@ -184,6 +185,22 @@ TEST(finalFantasy7RebirthIndexBufferUnpacksBatches) {
     REQUIRE(decoded->has_value());
     CHECK((*decoded)->sectionTriangleCounts == std::vector<std::uint32_t>{1});
     CHECK((*decoded)->indices == (std::vector<std::uint32_t>{11, 12, 13}));
+}
+
+TEST(finalFantasy7RebirthTangentsUnpackOctahedralNormal) {
+    auto tangents = ue5parse::decodeFinalFantasy7RebirthTangents(0x3FFu | 1u << 31);
+    CHECK(tangents.tangentZ == (std::array<float, 4>{1.0f, 0.0f, 0.0f, 1.0f}));
+    CHECK(tangents.tangentX == (std::array<float, 4>{0.0f, 1.0f, 0.0f, 0.0f}));
+}
+
+TEST(qTangentKeepsBinormalSignInW) {
+    auto identity = ue5parse::decodeQTangent({0.0f, 0.0f, 0.0f, -1.0f});
+    CHECK(identity.tangentX == (std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f}));
+    CHECK(identity.tangentZ == (std::array<float, 4>{0.0f, 0.0f, 1.0f, -1.0f}));
+    auto turned = ue5parse::decodeQTangent({0.0f, 0.0f, 0.5f, 0.5f});
+    CHECK(std::abs(turned.tangentX[0]) < 1e-6f);
+    CHECK(std::abs(turned.tangentX[1] - 1.0f) < 1e-6f);
+    CHECK(turned.tangentZ[3] == 1.0f);
 }
 
 TEST(finalFantasy7RebirthIndexBufferWithoutBatchesKeepsStockBuffer) {

@@ -1,5 +1,9 @@
+#include <algorithm>
+#include <array>
 #include <utility>
 
+#include "CppUE5Parse/GameTypes/FinalFantasy7Rebirth/FinalFantasy7RebirthMesh.h"
+#include "CppUE5Parse/GameTypes/HonorOfKingsWorld/HonorOfKingsWorldTangents.h"
 #include "Engine/Source/Runtime/Engine/EngineUtils.h"
 #include "Engine/Source/Runtime/Engine/PackedNormal.h"
 #include "Engine/Source/Runtime/Engine/RawIndexBuffer.h"
@@ -127,8 +131,63 @@ void SerializeSuicideSquadPositions(FArchive& Ar, uint32& Stride, uint32& NumVer
     });
 }
 
+//! Signed shorts that the fourth divides, scaled by the extent and moved by the origin, or full positions.
+void ReadScaledPositions(FArchive& Ar, uint32 Stride, const FVector3f& Origin, const FVector3f& Extent, TArray<FVector3f>& OutPositions) {
+    if (Stride == 12) {
+        ReadFullPositions(Ar, OutPositions);
+        return;
+    }
+    if (Stride != 8) {
+        Ar.SetError(ErrorCode::InvalidData, "FPositionVertexBuffer.Stride");
+        return;
+    }
+    ReadPositions(Ar, 8, OutPositions, [&](FArchive& InAr) {
+        const FVector3f Packed = ReadSignedShortPosition(InAr);
+        return FVector3f(Packed.X * Extent.X + Origin.X, Packed.Y * Extent.Y + Origin.Y, Packed.Z * Extent.Z + Origin.Z);
+    });
+}
+
 bool SerializeGamePositions(FArchive& Ar, uint32& Stride, uint32& NumVertices, TArray<FVector3f>& OutPositions) {
     switch (Ar.GetGame()) {
+    case EGame::GAME_NeedForSpeedMobile: {
+        bool bUseFullPrecisionPositions = false;
+        Ar << Stride << NumVertices << bUseFullPrecisionPositions;
+        const FVector3f Origin = ReadFloatPosition(Ar);
+        const FVector3f Extent = ReadFloatPosition(Ar);
+        Ar.SkipBytes(4);
+        if (bUseFullPrecisionPositions)
+            ReadFullPositions(Ar, OutPositions);
+        else
+            ReadScaledPositions(Ar, Stride, Origin, Extent, OutPositions);
+        return true;
+    }
+    case EGame::GAME_MonsterHunterOutlanders: {
+        Ar << Stride << NumVertices;
+        Ar.SkipBytes(4);
+        const FVector3f Origin = ReadFloatPosition(Ar);
+        const FVector3f Extent = ReadFloatPosition(Ar);
+        ReadScaledPositions(Ar, Stride, Origin, Extent, OutPositions);
+        return true;
+    }
+    case EGame::GAME_TamasShadowveil:
+        Ar << Stride << NumVertices;
+        Ar.SkipBytes(4);
+        ReadFullPositions(Ar, OutPositions);
+        return true;
+    case EGame::GAME_Splitgate2:
+    case EGame::GAME_Empulse:
+        Ar << Stride << NumVertices;
+        Ar.SkipBytes(1);
+        if (Stride == 8)
+            ReadPositions(Ar, 8, OutPositions, ReadScaledHalfPosition);
+        else
+            ReadFullPositions(Ar, OutPositions);
+        return true;
+    case EGame::GAME_GearsofWarEDay:
+        Ar << Stride << NumVertices;
+        if (NumVertices != 0)
+            ReadFullPositions(Ar, OutPositions);
+        return true;
     case EGame::GAME_Undawn:
     case EGame::GAME_RacingMaster: {
         if (Ar.GetGame() == EGame::GAME_Undawn) {
@@ -182,6 +241,7 @@ bool SerializeGameStridePositions(FArchive& Ar, uint32 Stride, TArray<FVector3f>
         return true;
     }
     case EGame::GAME_Gothic1Remake:
+    case EGame::GAME_DestroyAllHumans2Reprobed:
         if (Stride != 8)
             return false;
         ReadPositions(Ar, 8, OutPositions, ReadScaledHalfPosition);
@@ -234,6 +294,53 @@ void FPositionVertexBuffer::Serialize(FArchive& Ar) {
     if (Ar.GetGame() == EGame::GAME_Gollum)
         Ar.SkipBytes(25);
     ReadFullPositions(Ar, VertexData);
+}
+
+namespace {
+
+FMeshTangents ToMeshTangents(const DecodedTangents& Decoded) {
+    FMeshTangents Tangent;
+    Tangent.TangentX = FVector4f(Decoded.tangentX[0], Decoded.tangentX[1], Decoded.tangentX[2], Decoded.tangentX[3]);
+    Tangent.TangentZ = FVector4f(Decoded.tangentZ[0], Decoded.tangentZ[1], Decoded.tangentZ[2], Decoded.tangentZ[3]);
+    return Tangent;
+}
+
+template <class TComponent>
+FMeshTangents ReadQTangentComponents(FArchive& Ar, float Scale) {
+    std::array<float, 4> Quaternion;
+    for (float& Component : Quaternion) {
+        TComponent Value = 0;
+        Ar << Value;
+        Component = std::max(static_cast<float>(Value) / Scale, -1.0f);
+    }
+    return ToMeshTangents(decodeQTangent(Quaternion));
+}
+
+FMeshTangents ReadQTangent(FArchive& Ar, bool bHighPrecision) {
+    return bHighPrecision ? ReadQTangentComponents<int16>(Ar, 32767.0f) : ReadQTangentComponents<int8>(Ar, 127.0f);
+}
+
+FMeshTangents ReadFinalFantasy7RebirthTangents(FArchive& Ar) {
+    uint32 Packed = 0;
+    Ar << Packed;
+    return ToMeshTangents(decodeFinalFantasy7RebirthTangents(Packed));
+}
+
+template <class TReadTangent>
+bool ReadGameTangents(FArchive& Ar, int32 ElementSize, uint32 NumVertices, TArray<FMeshTangents>& OutTangents, TReadTangent&& ReadTangent) {
+    int32 Count = 0;
+    if (!ReadBulkHeader(Ar, ElementSize, Count))
+        return false;
+    if (static_cast<uint32>(Count) != NumVertices) {
+        Ar.SetError(ErrorCode::InvalidData, "FStaticMeshVertexBuffer.Tangents");
+        return false;
+    }
+    OutTangents.Empty(Count);
+    for (int32 Vertex = 0; Vertex < Count && !Ar.IsError(); Vertex++)
+        OutTangents.Add(ReadTangent(Ar));
+    return !Ar.IsError();
+}
+
 }
 
 FMeshTangents ReadTangents(FArchive& Ar, bool bHighPrecision) {
@@ -299,6 +406,8 @@ void FStaticMeshVertexBuffer::Serialize(FArchive& Ar) {
     int32 FateTriggerData = 0;
     if (Game == EGame::GAME_FateTrigger)
         Ar << FateTriggerData;
+    if (Game == EGame::GAME_GearsofWarEDay && NumVertices == 0)
+        return;
     if (Ar.IsError() || StripFlags.IsAudioVisualDataStripped())
         return;
     if (NumTexCoords > 8) {
@@ -312,12 +421,13 @@ void FStaticMeshVertexBuffer::Serialize(FArchive& Ar) {
     bool bDropNormals = false;
     if (Game == EGame::GAME_StarWarsJediFallenOrder || Game == EGame::GAME_StarWarsJediSurvivor)
         Ar << bDropNormals;
-    //! Honor of Kings: World packs its tangents in a format that is not known.
-    if (Game == EGame::GAME_HonorofKingsWorld) {
-        SkipBulkSerializedArray(Ar);
-        bDropNormals = true;
-    }
-    if (bDropNormals) {
+    if (Game == EGame::GAME_HonorofKingsWorld || Game == EGame::GAME_Splitgate2 || Game == EGame::GAME_Empulse) {
+        if (!ReadGameTangents(Ar, bUseHighPrecisionTangentBasis ? 8 : 4, NumVertices, Tangents, [&](FArchive& TangentAr) { return ReadQTangent(TangentAr, bUseHighPrecisionTangentBasis); }))
+            return;
+    } else if (Game == EGame::GAME_FinalFantasy7Rebirth) {
+        if (!ReadGameTangents(Ar, 4, NumVertices, Tangents, ReadFinalFantasy7RebirthTangents))
+            return;
+    } else if (bDropNormals) {
         Tangents.Empty(static_cast<int32>(NumVertices));
         Tangents.AddDefaulted(static_cast<int32>(NumVertices));
     } else {
