@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "CppUE5Parse/Core/ByteReader.h"
+#include "CppUE5Parse/GameTypes/FinalFantasy7Rebirth/FinalFantasy7RebirthMesh.h"
 #include "Engine/Source/Runtime/Core/UObject/DevObjectVersion.h"
 #include "Engine/Source/Runtime/CoreUObject/Serialization/BulkData.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/LinkerLoad.h"
@@ -992,6 +993,16 @@ TArray<T> ReadAt(FArchive& Ar, int32 Offset, int32 Count, ReadType&& Read) {
     return Values;
 }
 
+FMeshTangents ReadFinalFantasy7RebirthTangents(FArchive& Ar) {
+    uint32 Packed = 0;
+    Ar << Packed;
+    const DecodedTangents Decoded = decodeFinalFantasy7RebirthTangents(Packed);
+    FMeshTangents Tangent;
+    Tangent.TangentX = FVector4f(Decoded.tangentX[0], Decoded.tangentX[1], Decoded.tangentX[2], Decoded.tangentX[3]);
+    Tangent.TangentZ = FVector4f(Decoded.tangentZ[0], Decoded.tangentZ[1], Decoded.tangentZ[2], Decoded.tangentZ[3]);
+    return Tangent;
+}
+
 }
 
 //! Final Fantasy VII Rebirth keeps the buffer layout of a LOD in 161 inline bytes and the buffers at those offsets in the bulk data.
@@ -1004,8 +1015,7 @@ void FSkeletalMeshLODRenderData::SerializeFinalFantasy7Rebirth(FArchive& Ar, std
     const int32 NumTexCoords = Meta.Read<int32>();
     const int32 NumVertices = Meta.Read<int32>();
     const bool bFullPrecisionUVs = Meta.Read<int32>() != 0;
-    const bool bHighPrecisionTangents = Meta.Read<int32>() != 0;
-    Meta.SkipBytes(12);
+    Meta.SkipBytes(4 + 12);
     const int32 NumColors = Meta.Read<int32>();
     Meta.SkipBytes(4);
     const int32 MaxBoneInfluences = Meta.Read<int32>();
@@ -1021,7 +1031,7 @@ void FSkeletalMeshLODRenderData::SerializeFinalFantasy7Rebirth(FArchive& Ar, std
     const int32 PositionOffset = Meta.Read<int32>();
     Meta.SkipBytes(4);
     const int32 TangentOffset = Meta.Read<int32>();
-    Meta.SkipBytes(4);
+    const int32 TangentSize = Meta.Read<int32>();
     const int32 UVOffset = Meta.Read<int32>();
     Meta.SkipBytes(12);
     const int32 WeightOffset = Meta.Read<int32>();
@@ -1029,7 +1039,8 @@ void FSkeletalMeshLODRenderData::SerializeFinalFantasy7Rebirth(FArchive& Ar, std
     const int32 ColorOffset = Meta.Read<int32>();
     Meta.SkipBytes(28);
     const int32 IndexOffset = Meta.Read<int32>();
-    if (Meta.IsError() || Ar.IsError()) {
+    //! Final Fantasy VII Rebirth packs each tangent basis in 32 bits.
+    if (Meta.IsError() || Ar.IsError() || static_cast<int64>(TangentSize) != static_cast<int64>(NumVertices) * 4) {
         Ar.SetError(ErrorCode::InvalidData, "FSkeletalMeshLODRenderData.FinalFantasy7Rebirth");
         return;
     }
@@ -1040,7 +1051,7 @@ void FSkeletalMeshLODRenderData::SerializeFinalFantasy7Rebirth(FArchive& Ar, std
                                             [&] { return IndexSize == 4 ? BufferAr.Read<uint32>() : static_cast<uint32>(BufferAr.Read<uint16>()); });
     TArray<FVector3f> Positions = ReadAt<FVector3f>(BufferAr, PositionOffset, NumVertices, [&] { return BufferAr.Read<FVector3f>(); });
     TArray<FMeshTangents> Tangents =
-        ReadAt<FMeshTangents>(BufferAr, TangentOffset, NumVertices, [&] { return ReadTangents(BufferAr, bHighPrecisionTangents); });
+        ReadAt<FMeshTangents>(BufferAr, TangentOffset, NumVertices, [&] { return ReadFinalFantasy7RebirthTangents(BufferAr); });
     TArray<FVector2f> TexCoords = ReadAt<FVector2f>(BufferAr, UVOffset, NumVertices * NumTexCoords, [&] { return ReadUV(BufferAr, bFullPrecisionUVs); });
     const int32 Influences = MaxBoneInfluences > 4 ? 8 : 4;
     TArray<uint16> BoneIndices;

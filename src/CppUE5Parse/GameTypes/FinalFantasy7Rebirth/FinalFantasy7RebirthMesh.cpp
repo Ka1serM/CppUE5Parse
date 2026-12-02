@@ -1,5 +1,7 @@
 #include "CppUE5Parse/GameTypes/FinalFantasy7Rebirth/FinalFantasy7RebirthMesh.h"
 
+//! The tangent decode follows shader_decode.py of github.com/nikolaybutnik/FFVII-Rebirth-Mesh-Patcher, Copyright (c) 2026 nikolaybutnik, MIT License.
+
 #include <cmath>
 
 #include "CppUE5Parse/Core/ByteReader.h"
