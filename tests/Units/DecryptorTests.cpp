@@ -538,3 +538,12 @@ TEST(chasingKaleidoRiderChaCha12StartsAtStreamOffset) {
           == "CBFE248083C0CADDA7B7AB457CF7715C15B317C296732729B25BF6110964D8E3C524756E65DE32B400A2E53AFCCEC61E77BEC4F3DC359B11FFC994F1E9C3D43F8765D0"
              "C46AA4D5108F75F6A82B6BB96DD6942A92BE7F856EF574743FF2214E78");
 }
+
+TEST(silverPalaceKeyComesFromArchiveName) {
+    std::array<std::byte, 64> data{};
+    for (std::size_t i = 0; i < data.size(); i++)
+        data[i] = static_cast<std::byte>(i * 7 + 3);
+    REQUIRE(decryptAs(EGame::GAME_SilverPalace, makeVectorKey(), data, EncryptedPart::PakEntry, "Paks/Some_File.pak"));
+    //! CUE4Parse's SilverPalaceAes output for the archive Paks/Some_File.pak.
+    CHECK(toHex(data) == "5E2BB816759F149224DDAF33C53CE6D4F15374D0E778E7290C4DC25E735AF111956F29B39DC9E75367B41E5A5FCA9D969E89755961BE429393D9AE8B96434446");
+}

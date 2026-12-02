@@ -26,6 +26,7 @@
 #include "CppUE5Parse/GameTypes/ArenaBreakoutInfinite/ArenaBreakoutInfiniteAes.h"
 #include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
 #include "CppUE5Parse/GameTypes/RocoKingdomWorld/RocoKingdomWorldCrypto.h"
+#include "CppUE5Parse/GameTypes/SilverPalace/SilverPalaceAes.h"
 
 namespace ue5parse {
 
@@ -101,6 +102,7 @@ bool hasGameDecryption(EGame game) {
     case EGame::GAME_MisaOnline:
     case EGame::GAME_GangstarMirageCity:
     case EGame::GAME_ChasingKaleidoRIDER:
+    case EGame::GAME_SilverPalace:
         return true;
     default:
         return false;
@@ -355,6 +357,9 @@ Result<void> AesDecryptor::decryptGame(const DecryptRequest& request, std::size_
         return {};
     case EGame::GAME_ChasingKaleidoRIDER:
         decryptChasingKaleidoRider(data, keys[keyIndex], request.offset - request.ctrOffset, request.ctrOffset);
+        return {};
+    case EGame::GAME_SilverPalace:
+        decryptSilverPalace(data, keys[keyIndex], request.archiveName);
         return {};
     case EGame::GAME_GangstarMirageCity:
         aes();
