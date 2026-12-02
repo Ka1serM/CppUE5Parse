@@ -39,6 +39,9 @@ struct FTexturePlatformData {
     bool GetHasOptData() const { return (PackedData & (1u << 30)) != 0; }
     int32 GetNumSlices() const { return static_cast<int32>(PackedData & ((1u << 29) - 1)); }
     void SerializeCooked(FArchive& Ar, bool bSerializeMipData);
+
+private:
+    void SerializeMips(FArchive& Ar, bool bSerializeMipData);
 };
 
 UCLASS(Abstract)

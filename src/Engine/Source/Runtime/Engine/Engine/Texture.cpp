@@ -11,8 +11,33 @@ namespace ue5parse::runtime {
 
 namespace {
 
+bool IsUE5EarlyAccess(EGame Game) {
+    return Game == EGame::GAME_UE5_EA_Legacy || Game == EGame::GAME_UE5_EA || Game == EGame::GAME_TheMatrixAwakens;
+}
+
+//! The UE5 early access builds still serialize textures with the UE4 layout.
 bool IsUE4(const FArchive& Ar) {
-    return Ar.GetGame() < EGame::GAME_UE5_0;
+    return Ar.GetGame() < EGame::GAME_UE5_0 || IsUE5EarlyAccess(Ar.GetGame());
+}
+
+//! Wuthering Waves stores the skip offset relative to itself like UE5.
+bool HasRelativeSkipOffset(const FArchive& Ar) {
+    return !IsUE4(Ar) || Ar.GetGame() == EGame::GAME_WutheringWaves;
+}
+
+//! Wuthering Waves only writes bSerializeMipData when the platform data does not start right away.
+bool ReadWutheringWavesSerializeMipData(FArchive& Ar) {
+    const int64 Start = Ar.Tell();
+    int32 NameIndex = 0;
+    int32 NameNumber = 0;
+    int32 SkipOffset = 0;
+    Ar << NameIndex << NameNumber << SkipOffset;
+    Ar.Seek(Start);
+    if (NameIndex > 0 && NameNumber == 0 && SkipOffset > 0)
+        return true;
+    bool bSerializeMipData = false;
+    Ar << bSerializeMipData;
+    return bSerializeMipData;
 }
 
 }
@@ -56,6 +81,24 @@ void FTextureCpuImage::Serialize(FArchive& Ar) {
         Ar.Serialize(RawData.data(), NumBytes);
 }
 
+void FTexturePlatformData::SerializeMips(FArchive& Ar, bool bSerializeMipData) {
+    const EGame Game = Ar.GetGame();
+    int32 FirstMipToSerialize = 0;
+    Ar << FirstMipToSerialize;
+    int32 NumMips = Ar.ReadCount(12);
+    //! Final Fantasy VII Remake adds a copy of the first mip.
+    if (Game == EGame::GAME_FinalFantasy7Remake) {
+        FTexture2DMipMap FirstMip;
+        FirstMip.Serialize(Ar, bSerializeMipData);
+        Ar.SkipBytes(8);
+    }
+    if (Game == EGame::GAME_DaysGone)
+        Ar.SkipBytes(8);
+    Mips.Empty(NumMips);
+    for (int32 MipIndex = 0; MipIndex < NumMips && !Ar.IsError(); MipIndex++)
+        Mips[Mips.AddDefaulted()].Serialize(Ar, bSerializeMipData);
+}
+
 void FTexturePlatformData::SerializeCooked(FArchive& Ar, bool bSerializeMipData) {
     const EGame Game = Ar.GetGame();
     if (!IsUE4(Ar)) {
@@ -93,6 +136,21 @@ void FTexturePlatformData::SerializeCooked(FArchive& Ar, bool bSerializeMipData)
         Ar.SkipBytes(4);
     if (Game == EGame::GAME_FinalFantasy7Remake && (PackedData & 0xFFFF) == 16384)
         Ar.SkipBytes(3 * 4);
+    if (Game == EGame::GAME_DeadIsland2) {
+        if ((PackedData & (1u << 28)) != 0) {
+            Ar.SkipBytes(2 * 4);
+        } else if ((PackedData & (1u << 29)) != 0) {
+            SerializeMips(Ar, bSerializeMipData);
+            Ar << bIsVirtual;
+            if (Mips.Num() > 0) {
+                SizeX = Mips[0].SizeX;
+                SizeY = Mips[0].SizeY;
+            }
+            return;
+        }
+    }
+    if (Game == EGame::GAME_MonsterHunterOutlanders)
+        Ar.SkipBytes(8);
     if (GetHasOptData() && (Ar.GetGame() < EGame::GAME_UE5_6 || bSerializeMipData)) {
         if (Game == EGame::GAME_MidnightSuns)
             Ar.SkipBytes(4);
@@ -105,20 +163,7 @@ void FTexturePlatformData::SerializeCooked(FArchive& Ar, bool bSerializeMipData)
         if (Ar.IsError())
             return;
     }
-    int32 FirstMipToSerialize = 0;
-    Ar << FirstMipToSerialize;
-    int32 NumMips = Ar.ReadCount(12);
-    //! Final Fantasy VII Remake adds a copy of the first mip.
-    if (Game == EGame::GAME_FinalFantasy7Remake) {
-        FTexture2DMipMap FirstMip;
-        FirstMip.Serialize(Ar, bSerializeMipData);
-        Ar.SkipBytes(8);
-    }
-    if (Game == EGame::GAME_DaysGone)
-        Ar.SkipBytes(8);
-    Mips.Empty(NumMips);
-    for (int32 MipIndex = 0; MipIndex < NumMips && !Ar.IsError(); MipIndex++)
-        Mips[Mips.AddDefaulted()].Serialize(Ar, bSerializeMipData);
+    SerializeMips(Ar, bSerializeMipData);
     if (Ar.GetGame() >= EGame::GAME_UE4_23)
         Ar << bIsVirtual;
     if (bIsVirtual)
@@ -153,6 +198,8 @@ void UTexture::Serialize(FArchive& Ar) {
 void UTexture::SerializeCookedPlatformData(FArchive& Ar, bool bSerializeMipData) {
     if (IsTemplate())
         return;
+    if (Ar.GetGame() == EGame::GAME_WutheringWaves)
+        bSerializeMipData = ReadWutheringWavesSerializeMipData(Ar);
     bool bFound = false;
     FName PixelFormatName;
     Ar << PixelFormatName;
@@ -167,7 +214,7 @@ void UTexture::SerializeCookedPlatformData(FArchive& Ar, bool bSerializeMipData)
             SkipOffset = SkipOffset32;
         }
         //! UE4 stores the absolute position in the package file, UE5 the distance from the offset itself.
-        const int64 Next = IsUE4(Ar) ? SkipOffset - (Ar.GetCookedPosition() - Ar.Tell()) : SkipOffsetPosition + SkipOffset;
+        const int64 Next = HasRelativeSkipOffset(Ar) ? SkipOffsetPosition + SkipOffset : SkipOffset - (Ar.GetCookedPosition() - Ar.Tell());
         if (Next < SkipOffsetPosition || Next > Ar.TotalSize()) {
             Ar.SetError(ErrorCode::InvalidData, "UTexture.PlatformData.Skip");
             return;
