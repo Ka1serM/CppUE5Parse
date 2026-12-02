@@ -42,6 +42,7 @@ struct PackageHeader {
     bool unversionedProperties = true;
     bool unversioned = true;
     bool filterEditorOnly = true;
+    std::uint32_t packageFlags = 0;
     std::vector<FName> names;
     std::size_t importCount = 0;
     std::vector<PackageExport> exports;
@@ -62,6 +63,7 @@ public:
     bool hasUnversionedProperties() const { return header.unversionedProperties; }
     bool isUnversioned() const { return header.unversioned; }
     bool isFilterEditorOnly() const { return header.filterEditorOnly; }
+    std::uint32_t getPackageFlags() const { return header.packageFlags; }
     std::span<const FName> getNameMap() const { return header.names; }
     std::size_t getImportCount() const { return header.importCount; }
     std::span<const FBulkDataMapEntry> getBulkDataMap() const { return header.bulkDataMap; }

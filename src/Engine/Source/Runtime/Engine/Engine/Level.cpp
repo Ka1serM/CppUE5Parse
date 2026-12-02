@@ -1,6 +1,8 @@
 #include "Engine/Source/Runtime/Engine/Engine/Level.h"
 
+#include "CppUE5Parse/Package/Package.h"
 #include "Engine/Source/Runtime/Core/UObject/DevObjectVersion.h"
+#include "Engine/Source/Runtime/CoreUObject/UObject/LinkerLoad.h"
 #include "Engine/Source/Runtime/Engine/Engine/World.h"
 
 namespace ue5parse::runtime {
@@ -128,7 +130,9 @@ void ULevel::Serialize(FArchive& Ar) {
         return;
     if (Ar.GetGame() == EGame::GAME_WorldofJadeDynasty)
         Ar.SkipBytes(16);
-    if (!Ar.CustomVerAtLeast(FReleaseObjectVersion::GUID, FReleaseObjectVersion::LevelTransArrayConvertedToTArray, EGame::GAME_UE4_13)) {
+    //! Days Gone saves its uncooked levels with only the actors, followed by data of its own for each actor.
+    const bool DaysGoneUncooked = Ar.GetGame() == EGame::GAME_DaysGone && Ar.GetLinker() != nullptr && (Ar.GetLinker()->GetPackage().getPackageFlags() & PKG_UncookedOnly) != 0;
+    if (!DaysGoneUncooked && !Ar.CustomVerAtLeast(FReleaseObjectVersion::GUID, FReleaseObjectVersion::LevelTransArrayConvertedToTArray, EGame::GAME_UE4_13)) {
         UObject* ActorsOwner = nullptr;
         Ar << ActorsOwner;
     }
@@ -139,6 +143,8 @@ void ULevel::Serialize(FArchive& Ar) {
         Ar << Actor;
         Actors.Add(Cast<AActor>(Actor));
     }
+    if (DaysGoneUncooked)
+        return;
     Ar << URL;
     Ar << Model << ModelComponents << LevelScriptActor;
     if (!Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::RemovedTextureStreamingLevelData, EGame::GAME_UE4_13))

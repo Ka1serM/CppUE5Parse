@@ -171,6 +171,7 @@ Result<ZenPackageHeader> parseZenPackageHeader(std::span<const std::byte> data, 
     common.unversionedProperties = summary.hasVersioningInfo == 0;
     common.unversioned = summary.hasVersioningInfo == 0;
     common.filterEditorOnly = (summary.packageFlags & packageFilterEditorOnly) != 0;
+    common.packageFlags = summary.packageFlags;
     common.fileVersion = getPackageFileVersion(game);
     if (summary.hasVersioningInfo != 0) {
         reader.skip(sizeof(std::uint32_t));

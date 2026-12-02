@@ -18,6 +18,7 @@ constexpr std::uint32_t ashEchoesPackageTag = 0x56DE5ECA;
 //! Tower of Fantasy XORs the summary counts and offsets with this value.
 constexpr std::uint32_t towerOfFantasySummaryMask = 0xEEB2CEC7;
 constexpr std::uint32_t packageFilterEditorOnly = 0x80000000;
+constexpr std::uint32_t packageUncookedOnly = 0x00000100;
 constexpr std::uint32_t packageUnversionedProperties = 0x2000;
 constexpr std::int32_t oldestLegacyFileVersion = -9;
 constexpr std::uint32_t dataResourceAddedCookedIndex = 2;
@@ -165,6 +166,8 @@ Result<SummaryOffsets> readSummary(ByteReader& reader, EGame game, PackageHeader
         reader.skip(2 * sizeof(std::int32_t));
     if (version >= V4::ADDED_SEARCHABLE_NAMES)
         reader.skip(sizeof(std::int32_t));
+    if (game == EGame::GAME_DaysGone && (summary.packageFlags & packageUncookedOnly) != 0)
+        reader.skip(sizeof(std::int32_t));
     reader.skip(sizeof(std::int32_t));
     if (version >= V5::IMPORT_TYPE_HIERARCHIES || game == EGame::GAME_DeltaForce)
         reader.skip(2 * sizeof(std::int32_t));
@@ -218,6 +221,7 @@ Result<SummaryOffsets> readSummary(ByteReader& reader, EGame game, PackageHeader
     if (stateOfDecay2)
         summary.offsetShift = summary.nameOffset - static_cast<std::int64_t>(reader.getPosition());
     header.unversionedProperties = (summary.packageFlags & packageUnversionedProperties) != 0;
+    header.packageFlags = summary.packageFlags;
     return summary;
 }
 
