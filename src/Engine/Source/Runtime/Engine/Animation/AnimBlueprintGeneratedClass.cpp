@@ -265,6 +265,10 @@ void UAnimBlueprintGeneratedClass::BuildConstantProperties() {
         const auto* StructProperty = CastField<FStructProperty>(Property);
         if (StructProperty == nullptr || !StructProperty->Struct->IsChildOf(FAnimSubsystem::StaticStruct()))
             return;
+        if (Cast<UScriptStruct>(StructProperty->Struct)->GetCppStructOps() == nullptr) {
+            ReportLoadProblem("anim.subsystem_unsupported", GetName() + FString(": ") + StructProperty->Struct->GetName());
+            return;
+        }
         auto* Subsystem = StructProperty->ContainerPtrToValuePtr<FAnimSubsystem>(SparseClassData);
         Subsystems.Add(Subsystem);
         if (StructProperty->Struct->IsChildOf(FAnimSubsystem_Base::StaticStruct()))
