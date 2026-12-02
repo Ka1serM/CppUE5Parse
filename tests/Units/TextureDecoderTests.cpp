@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <span>
+#include <tuple>
 
 #include "Conversion/Textures/TextureDecoder.h"
 #include "Test.h"
@@ -204,3 +205,48 @@ TEST(decodePvrtcImages) {
         CHECK(matchesPixels(*decoded, testCase.rgba, 0));
     }
 }
+
+TEST(decodeB4G4R4A4) {
+    constexpr std::array<std::uint8_t, 2> pixel{0x3f, 0x90};
+    const auto decoded = decodePixels(PixelLayout{EPixelFormat::PF_B4G4R4A4, 1, 1, 1}, std::span<const std::byte>(reinterpret_cast<const std::byte*>(pixel.data()), pixel.size()));
+    REQUIRE(decoded.has_value());
+    const std::span<const float, 4> rgba = decoded->getPixel(0, 0, 0);
+    CHECK(rgba[0] == 0.0f && rgba[1] == 3.0f / 15.0f && rgba[2] == 1.0f && rgba[3] == 9.0f / 15.0f);
+}
+
+//! BC6H mode 11 holds two raw 10-bit endpoints, here a red of 0x200 and all indices zero.
+TEST(decodeBc6hSigned) {
+    constexpr std::array<std::uint8_t, 16> block{0x03, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    const std::span<const std::byte> data(reinterpret_cast<const std::byte*>(block.data()), block.size());
+    const auto unsignedImage = decodePixels(PixelLayout{EPixelFormat::PF_BC6H, 4, 4, 1}, data);
+    const auto signedImage = decodePixels(PixelLayout{EPixelFormat::PF_BC6H_Signed, 4, 4, 1}, data);
+    REQUIRE(unsignedImage.has_value() && signedImage.has_value());
+    CHECK(unsignedImage->getPixel(0, 0, 0)[0] > 0.0f);
+    CHECK(signedImage->getPixel(0, 0, 0)[0] < 0.0f);
+}
+
+TEST(decodeCustomAstcBlockSizes) {
+    constexpr std::array<std::uint8_t, 16> block{0xfc, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff};
+    std::array<std::uint8_t, 64> blocks{};
+    for (std::size_t i = 0; i < blocks.size(); i += block.size())
+        std::copy(block.begin(), block.end(), blocks.begin() + static_cast<std::ptrdiff_t>(i));
+    const std::span<const std::byte> data(reinterpret_cast<const std::byte*>(blocks.data()), blocks.size());
+    for (const auto& [format, sizeX, sizeY] : {std::tuple{EPixelFormat::PF_ASTC_8x5, 16, 10}, std::tuple{EPixelFormat::PF_ASTC_8x6, 9, 12}, std::tuple{EPixelFormat::PF_ASTC_10x8, 20, 16}}) {
+        const PixelLayout layout{format, sizeX, sizeY, 1};
+        CHECK(layout.getSize() == blocks.size());
+        const auto decoded = decodePixels(layout, data);
+        REQUIRE(decoded.has_value());
+        const std::span<const float, 4> pixel = decoded->getPixel(sizeX - 1, sizeY - 1, 0);
+        CHECK(pixel[0] == 0.0f && pixel[1] == 1.0f && pixel[2] == 0.0f && pixel[3] == 1.0f);
+    }
+}
+
+TEST(decodeEtc2R11AsEacR11) {
+    const BlockCase& testCase = etcCases[12];
+    const std::span<const std::byte> data(reinterpret_cast<const std::byte*>(testCase.block.data()), 8);
+    const auto eac = decodePixels(PixelLayout{EPixelFormat::PF_ETC2_R11_EAC, 4, 4, 1}, data);
+    const auto custom = decodePixels(PixelLayout{EPixelFormat::PF_ETC2_R11, 4, 4, 1}, data);
+    REQUIRE(eac.has_value() && custom.has_value());
+    CHECK(eac->rgba == custom->rgba);
+}
+

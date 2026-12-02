@@ -175,9 +175,10 @@ void decodeBc5(const std::byte* source, float* rgba) {
         setPixel(rgba + i * 4, unorm8(redGreen[i * 2]), unorm8(redGreen[i * 2 + 1]), 0.0f, 1.0f);
 }
 
+template <bool Signed>
 void decodeBc6h(const std::byte* source, float* rgba) {
     std::array<float, blockPixels * 3> rgb;
-    bcdec_bc6h_float(source, rgb.data(), 4 * 3, 0);
+    bcdec_bc6h_float(source, rgb.data(), 4 * 3, Signed ? 1 : 0);
     for (int i = 0; i < blockPixels; i++)
         setPixel(rgba + i * 4, rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2], 1.0f);
 }
@@ -255,6 +256,11 @@ void decodeB5G6R5(const std::byte* source, float* rgba) {
     setPixel(rgba, unormBits(bits >> 11, 5), unormBits((bits >> 5) & 0x3fu, 6), unormBits(bits & 0x1fu, 5), 1.0f);
 }
 
+void decodeB4G4R4A4(const std::byte* source, float* rgba) {
+    const auto bits = load<std::uint16_t>(source);
+    setPixel(rgba, unormBits((bits >> 8) & 0xfu, 4), unormBits((bits >> 4) & 0xfu, 4), unormBits(bits & 0xfu, 4), unormBits(bits >> 12, 4));
+}
+
 void decodeB5G5R5A1(const std::byte* source, float* rgba) {
     const auto bits = load<std::uint16_t>(source);
     setPixel(rgba, unormBits((bits >> 10) & 0x1fu, 5), unormBits((bits >> 5) & 0x1fu, 5), unormBits(bits & 0x1fu, 5), static_cast<float>(bits >> 15));
@@ -279,6 +285,9 @@ std::optional<AstcMode> findAstcMode(EPixelFormat format) {
     case EPixelFormat::PF_ASTC_8x8:
     case EPixelFormat::PF_ASTC_10x10:
     case EPixelFormat::PF_ASTC_12x12:
+    case EPixelFormat::PF_ASTC_8x5:
+    case EPixelFormat::PF_ASTC_8x6:
+    case EPixelFormat::PF_ASTC_10x8:
         return AstcMode{};
     case EPixelFormat::PF_ASTC_4x4_HDR:
     case EPixelFormat::PF_ASTC_6x6_HDR:
@@ -310,7 +319,9 @@ std::optional<FormatInfo> findFormat(EPixelFormat format) {
     case EPixelFormat::PF_BC5:
         return FormatInfo{4, 4, 16, decodeBc5};
     case EPixelFormat::PF_BC6H:
-        return FormatInfo{4, 4, 16, decodeBc6h};
+        return FormatInfo{4, 4, 16, decodeBc6h<false>};
+    case EPixelFormat::PF_BC6H_Signed:
+        return FormatInfo{4, 4, 16, decodeBc6h<true>};
     case EPixelFormat::PF_BC7:
         return FormatInfo{4, 4, 16, decodeBc7};
     case EPixelFormat::PF_PVRTC2:
@@ -329,6 +340,7 @@ std::optional<FormatInfo> findFormat(EPixelFormat format) {
     case EPixelFormat::PF_ETC2_RGBA:
         return FormatInfo{4, 4, 16, decodeEtc2Rgba};
     case EPixelFormat::PF_ETC2_R11_EAC:
+    case EPixelFormat::PF_ETC2_R11:
         return FormatInfo{4, 4, 8, decodeEacR11};
     case EPixelFormat::PF_ETC2_RG11_EAC:
         return FormatInfo{4, 4, 16, decodeEacRg11};
@@ -352,6 +364,12 @@ std::optional<FormatInfo> findFormat(EPixelFormat format) {
     case EPixelFormat::PF_ASTC_12x12_HDR:
     case EPixelFormat::PF_ASTC_12x12_NORM_RG:
         return FormatInfo{12, 12, 16, nullptr};
+    case EPixelFormat::PF_ASTC_8x5:
+        return FormatInfo{8, 5, 16, nullptr};
+    case EPixelFormat::PF_ASTC_8x6:
+        return FormatInfo{8, 6, 16, nullptr};
+    case EPixelFormat::PF_ASTC_10x8:
+        return FormatInfo{10, 8, 16, nullptr};
     case EPixelFormat::PF_B8G8R8A8:
         return FormatInfo{1, 1, 4, decodeB8G8R8A8};
     case EPixelFormat::PF_R8G8B8A8:
@@ -398,6 +416,8 @@ std::optional<FormatInfo> findFormat(EPixelFormat format) {
         return FormatInfo{1, 1, 2, decodeB5G6R5};
     case EPixelFormat::PF_B5G5R5A1_UNORM:
         return FormatInfo{1, 1, 2, decodeB5G5R5A1};
+    case EPixelFormat::PF_B4G4R4A4:
+        return FormatInfo{1, 1, 2, decodeB4G4R4A4};
     case EPixelFormat::PF_R9G9B9EXP5:
         return FormatInfo{1, 1, 4, decodeR9G9B9E5};
     default:
