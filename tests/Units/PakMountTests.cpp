@@ -9,6 +9,8 @@
 #include <utility>
 #include <vector>
 
+#include <mbedtls/aes.h>
+
 #include "CppUE5Parse/Crypto/Decryptor.h"
 #include "CppUE5Parse/GameTypes/NevernessToEverness/NevernessToEvernessIni.h"
 #include "CppUE5Parse/GameTypes/Snowbreak/SnowbreakLua.h"
@@ -195,6 +197,30 @@ void writePrimaryIndex(Bytes& out, std::string_view mountPoint, std::int32_t cou
     out.put<std::int32_t>(static_cast<std::int32_t>(encoded.size()));
     out.append(encoded);
     out.put<std::int32_t>(0);
+}
+
+ue5parse::AesKey makeTestKey() {
+    ue5parse::AesKey key{};
+    for (std::size_t i = 0; i < key.size(); i++)
+        key[i] = static_cast<std::byte>(i * 5 + 1);
+    return key;
+}
+
+std::unique_ptr<ue5parse::Decryptor> makeTestDecryptor() {
+    ue5parse::KeyRing ring;
+    ring.add(ue5parse::FGuid{}, makeTestKey());
+    return std::make_unique<ue5parse::AesDecryptor>(ring);
+}
+
+void encryptEcb(std::span<std::byte> data) {
+    ue5parse::AesKey key = makeTestKey();
+    mbedtls_aes_context context;
+    mbedtls_aes_init(&context);
+    mbedtls_aes_setkey_enc(&context, reinterpret_cast<const unsigned char*>(key.data()), 256);
+    auto* bytes = reinterpret_cast<unsigned char*>(data.data());
+    for (std::size_t offset = 0; offset + 16 <= data.size(); offset += 16)
+        mbedtls_aes_crypt_ecb(&context, MBEDTLS_AES_ENCRYPT, bytes + offset, bytes + offset);
+    mbedtls_aes_free(&context);
 }
 
 void putXorString(Bytes& out, std::string_view text, std::uint8_t key) {
@@ -424,11 +450,8 @@ TEST(sortedDirectoryIndexReadsFlatNames) {
 }
 
 TEST(aesCtrPakDecryptsIndexesAndEntries) {
-    ue5parse::AesKey key{};
-    for (std::size_t i = 0; i < key.size(); i++)
-        key[i] = static_cast<std::byte>(i * 5 + 1);
     ue5parse::KeyRing ring;
-    ring.add(ue5parse::FGuid{}, key);
+    ring.add(ue5parse::FGuid{}, makeTestKey());
     ue5parse::AesDecryptor cipher(ring);
     auto crypt = [&](std::span<std::byte> data, std::uint8_t ivByte) {
         ue5parse::DecryptRequest request;
@@ -481,7 +504,47 @@ TEST(aesCtrPakDecryptsIndexesAndEntries) {
     pak.fill(12, 0x00);
     pak.fill(12, 0x22);
 
-    auto files = readAllFiles(std::move(pak.data), EGame::GAME_UE6_0, std::make_unique<ue5parse::AesDecryptor>(ring));
+    auto files = readAllFiles(std::move(pak.data), EGame::GAME_UE6_0, makeTestDecryptor());
     REQUIRE(files.size() == 1);
     CHECK(files["Game/secret.txt"] == toBytes(content));
+}
+
+TEST(seaOfThievesIndexDecryptsEachString) {
+    auto putString = [](Bytes& out, std::string_view text) {
+        std::vector<std::byte> stored = toBytes(text);
+        stored.resize((text.size() + 15) / 16 * 16, std::byte{0});
+        encryptEcb(stored);
+        out.put<std::int32_t>(static_cast<std::int32_t>(text.size()));
+        out.put<std::int32_t>(static_cast<std::int32_t>(stored.size()));
+        out.append(stored);
+    };
+    Bytes pak;
+    std::string_view content = "ship";
+    pak.fill(54, 0);
+    pak.append(toBytes(content));
+    std::uint64_t indexOffset = pak.data.size();
+    pak.fill(2, 0);
+    putString(pak, "../../../Athena/");
+    pak.put<std::int32_t>(1);
+    pak.put<std::uint64_t>(0);
+    pak.put<std::uint64_t>(content.size());
+    pak.put<std::uint64_t>(content.size());
+    pak.put<std::uint32_t>(0);
+    pak.fill(20, 0);
+    pak.put<std::uint8_t>(0);
+    pak.put<std::uint8_t>(0);
+    pak.put<std::uint32_t>(0);
+    putString(pak, "Maps/s.txt");
+    std::uint64_t indexSize = pak.data.size() - indexOffset;
+    pak.fill(16, 0);
+    pak.put<std::uint8_t>(1);
+    pak.put<std::uint32_t>(0x5A6F12E1);
+    pak.put<std::int32_t>(4);
+    pak.put(indexOffset);
+    pak.put(indexSize);
+    pak.fill(20, 0);
+
+    auto files = readAllFiles(std::move(pak.data), EGame::GAME_SeaOfThieves, makeTestDecryptor());
+    REQUIRE(files.size() == 1);
+    CHECK(files["Athena/Maps/s.txt"] == toBytes(content));
 }

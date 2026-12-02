@@ -69,6 +69,7 @@ constexpr bool isCustomGame(EGame game) {
 
 //! CUE4Parse's pak footer sizes; each one names how many method names follow the fixed fields.
 constexpr std::size_t sizeGameForPeace = 45;
+constexpr std::size_t sizeOverhit = 53;
 constexpr std::size_t sizeBase = 61;
 constexpr std::size_t sizeFridayThe13th = sizeBase + 4;
 constexpr std::size_t size8v1 = sizeBase + 32;
@@ -104,6 +105,8 @@ constexpr std::size_t racingMasterFooterSizes[] = {sizeRacingMaster};
 constexpr std::size_t arkSurvivalAscendedFooterSizes[] = {sizeArkSurvivalAscended};
 constexpr std::size_t kartRiderDriftFooterSizes[] = {size8a, size8, sizeBase, size9, size8v1, size8v2, size8v3, sizeKartRiderDrift};
 constexpr std::size_t duneAwakeningFooterSizes[] = {sizeDuneAwakening};
+constexpr std::size_t overhitFooterSizes[] = {sizeOverhit};
+constexpr std::size_t back4BloodFooterSizes[] = {size9};
 
 std::span<const std::size_t> getGameFooterSizes(EGame game) {
     switch (game) {
@@ -133,7 +136,12 @@ std::span<const std::size_t> getGameFooterSizes(EGame game) {
         return racingMasterFooterSizes;
     case EGame::GAME_ARKSurvivalAscended:
     case EGame::GAME_PromiseMascotAgency:
+    case EGame::GAME_ArcheAgeChronicles:
         return arkSurvivalAscendedFooterSizes;
+    case EGame::GAME_Overhit:
+        return overhitFooterSizes;
+    case EGame::GAME_Back4Blood:
+        return back4BloodFooterSizes;
     case EGame::GAME_KartRiderDrift:
         return kartRiderDriftFooterSizes;
     case EGame::GAME_DuneAwakening:
@@ -146,9 +154,11 @@ std::span<const std::size_t> getGameFooterSizes(EGame game) {
 std::size_t getGameFooterMethodCount(std::size_t size) {
     switch (size) {
     case size8a:
+    case size9:
     case sizeHotta:
     case sizeDeadByDaylight:
     case sizeRennsport:
+    case sizeArkSurvivalAscended:
         return 5;
     case size8v1:
         return 1;
@@ -175,6 +185,9 @@ constexpr std::uint32_t magicPromiseMascotAgency = 0x11adde11;
 constexpr std::uint32_t magicArenaBreakoutInfinite = 0x53647586;
 constexpr std::uint32_t magicAssaultFireFuture = 0x4F6FAE86;
 constexpr std::uint32_t magicDuneAwakening = 0xA590ED1E;
+constexpr std::uint32_t magicBack4Blood = 0x18772;
+constexpr std::uint32_t magicSilverPalace = 0x12E15A6F;
+constexpr std::uint32_t magicArcheAgeChronicles = 0x5835F00D;
 
 //! The magic a game writes in place of the engine one, or the engine magic.
 std::uint32_t getGamePakMagic(EGame game) {
@@ -196,6 +209,10 @@ std::uint32_t getGamePakMagic(EGame game) {
         return magicAssaultFireFuture;
     case EGame::GAME_KartRiderDrift:
         return magicKartRiderDrift;
+    case EGame::GAME_SilverPalace:
+        return magicSilverPalace;
+    case EGame::GAME_ArcheAgeChronicles:
+        return magicArcheAgeChronicles;
     default:
         return FPakInfo::magic;
     }
@@ -229,6 +246,44 @@ std::optional<FPakInfo> readGameFooter(std::span<const std::byte> footer, EGame 
     if (game == EGame::GAME_TorchlightInfinite || game == EGame::GAME_EtheriaRestart)
         reader.skip(3);
     switch (game) {
+    case EGame::GAME_Overhit:
+        info.encryptedIndex = reader.read<std::uint8_t>() != 0;
+        if (reader.read<std::uint32_t>() != FPakInfo::magic)
+            return std::nullopt;
+        fields.version = reader.read<std::int32_t>();
+        reader.skip(8);
+        fields.indexOffset = reader.read<std::int64_t>();
+        fields.indexSize = reader.read<std::int64_t>();
+        reader.skip(20);
+        fields.fixedMethods = true;
+        break;
+    case EGame::GAME_Back4Blood: {
+        fields.version = reader.read<std::int32_t>();
+        if (reader.read<std::uint32_t>() != magicBack4Blood)
+            return std::nullopt;
+        info.encryptedIndex = reader.read<std::uint8_t>() != 0;
+        info.encryptionKeyGuid = reader.read<FGuid>();
+        fields.indexOffset = reader.read<std::int64_t>();
+        fields.indexSize = reader.read<std::int64_t>();
+        reader.skip(20);
+        //! CUE4Parse falls back to the second layout when the index size is larger than the footer.
+        if (fields.indexSize > static_cast<std::int64_t>(size) || fields.indexSize < 0) {
+            reader = ByteReader{footer};
+            reader.skip(4);
+            if (reader.read<std::uint32_t>() != magicBack4Blood)
+                return std::nullopt;
+            info.encryptionKeyGuid = {};
+            reader.skip(16);
+            info.encryptedIndex = reader.read<std::uint8_t>() != 0;
+            reader.skip(20);
+            fields.indexSize = reader.read<std::int64_t>();
+            fields.indexOffset = reader.read<std::int64_t>();
+        }
+        ByteReader check = reader;
+        if (check.getRemaining() > 0 && check.read<std::uint8_t>() <= 1)
+            reader.skip(1);
+        break;
+    }
     case EGame::GAME_GameForPeace:
         info.encryptedIndex = reader.read<std::uint8_t>() != 0x6c;
         if (reader.read<std::uint32_t>() != magicGameForPeace)
@@ -316,7 +371,17 @@ std::optional<FPakInfo> readGameFooter(std::span<const std::byte> footer, EGame 
         magic = reader.read<std::uint32_t>();
         if (magic != FPakInfo::magic && magic != getGamePakMagic(game))
             return std::nullopt;
+        if (game == EGame::GAME_ArcheAgeChronicles)
+            reader.skip(8);
         fields.version = fields.hottaVersion >= 2 ? reader.read<std::int32_t>() ^ 2 : reader.read<std::int32_t>();
+        //! Lord of Mysteries sets the high version bit when it writes the hash first and doubles the index size.
+        if (game == EGame::GAME_LordOfMysteries && (static_cast<std::uint32_t>(fields.version) & 0x80000000u) != 0) {
+            fields.version &= 0x7FFFFFFF;
+            reader.skip(20);
+            fields.indexOffset = reader.read<std::int64_t>();
+            fields.indexSize = reader.read<std::int64_t>() >> 1;
+            break;
+        }
         if (game == EGame::GAME_StateOfDecay2)
             fields.version &= 0xFFFF;
         if (game == EGame::GAME_KartRiderDrift)
@@ -349,6 +414,10 @@ std::optional<FPakInfo> readGameFooter(std::span<const std::byte> footer, EGame 
             info.encryptionKeyGuid = {};
             fields.indexOffset = static_cast<std::int64_t>((static_cast<std::uint64_t>(fields.indexOffset) ^ 0xD5B9B05CE8143A3C) - 0xAA);
             fields.indexSize = static_cast<std::int64_t>((static_cast<std::uint64_t>(fields.indexSize) ^ 0x6DB425B4BC084B4B) - 0xA8);
+        }
+        if (game == EGame::GAME_SilverPalace) {
+            fields.indexOffset = static_cast<std::int64_t>(static_cast<std::uint64_t>(fields.indexOffset) ^ 0x8b3c9f2a5e1d7046);
+            fields.indexSize = static_cast<std::int64_t>(static_cast<std::uint64_t>(fields.indexSize) ^ 0x8b3c9f2a5e1d7046);
         }
         if (game == EGame::GAME_DeadByDaylight || game == EGame::GAME_DeadByDaylight_Old) {
             std::span<const std::byte> custom = reader.readBytes(28);
@@ -410,12 +479,19 @@ Result<FPakInfo> parseGamePakInfo(std::span<const std::byte> tail, EGame game) {
     return fail(ErrorCode::BadMagic, "parsePakInfo.magic");
 }
 
+//! Sea of Thieves pak version 4 writes a byte between the entry flags and the block size.
+bool hasSeaOfThievesFlagsPadding(const FPakInfo& info) {
+    return info.game == EGame::GAME_SeaOfThieves && info.version == EPakFileVersion::IndexEncryption;
+}
+
 std::uint32_t getLegacyMethod(std::uint32_t flags, EGame game) {
     if (flags == 0)
         return 0;
     //! State of Decay 2 writes 259 for LZ4; CUE4Parse maps 259 to LZ4 for every game that it reads.
     if (isCustomGame(game) && flags == 259)
         return 4;
+    if (game == EGame::GAME_SeaOfThieves && flags == 0x408)
+        return 3;
     if (flags & legacyZlib)
         return 1;
     if (flags & legacyGzip)
@@ -423,7 +499,7 @@ std::uint32_t getLegacyMethod(std::uint32_t flags, EGame game) {
     //! Sea of Thieves uses the custom flag for LZ4.
     if (flags & legacyCustom)
         return game == EGame::GAME_SeaOfThieves ? 4 : 3;
-    if (game == EGame::GAME_PlayerUnknownsBattlegrounds || game == EGame::GAME_Ashen)
+    if (game == EGame::GAME_PlayerUnknownsBattlegrounds || game == EGame::GAME_Ashen || game == EGame::GAME_WhatRemainsofEdithFinch)
         return 3;
     //! Dead Island 2 stores unknown flags for Zstd; CUE4Parse writes 6, the CompressionMethod value of Zstd when the case was added.
     if (game == EGame::GAME_DeadIsland2)
@@ -463,6 +539,7 @@ std::int32_t getEncodedHeaderPadding(EGame game) {
     case EGame::GAME_TorchlightInfinite:
     case EGame::GAME_EtheriaRestart:
     case EGame::GAME_BlackMythWukong:
+    case EGame::GAME_ArcheAgeWar:
         return 1;
     case EGame::GAME_InfinityNikki:
         return 20;
@@ -620,7 +697,9 @@ Result<FPakInfo> readPakInfo(const FileSource& file, EGame game, std::span<const
     }
     if (info->indexOffset + info->indexSize > size)
         return fail(ErrorCode::InvalidData, "readPakInfo.index");
-    if (info->encryptedIndex && info->encryptionMethod != EncryptionMethod::AesCtr && info->indexSize % aesBlock != 0)
+    //! Sea of Thieves pak version 4 encrypts only the strings in its index.
+    bool sizedIndex = info->encryptionMethod != EncryptionMethod::AesCtr && !hasSeaOfThievesFlagsPadding(*info);
+    if (info->encryptedIndex && sizedIndex && info->indexSize % aesBlock != 0)
         return fail(ErrorCode::InvalidData, "readPakInfo.indexSize");
     return info;
 }
@@ -650,6 +729,10 @@ std::uint64_t FPakEntry::getHeaderSize(const FPakInfo& info) const {
     std::uint64_t size = info.byteMethodIndex ? entryHeaderSize - 3 : entryHeaderSize;
     if (info.game == EGame::GAME_ConanExiles && version >= EPakFileVersion::CompressionEncryption)
         size += 4;
+    if (info.game == EGame::GAME_Overhit)
+        size += 20;
+    if (hasSeaOfThievesFlagsPadding(info))
+        size += 1;
     if (version <= EPakFileVersion::Initial)
         size += entryTimestampSize;
     if (version < EPakFileVersion::CompressionEncryption)
@@ -806,6 +889,8 @@ Result<std::uint32_t> readPakEntry(ByteReader& reader, const FPakInfo& info, Pak
     if (info.version <= EPakFileVersion::Initial)
         reader.skip(entryTimestampSize);
     reader.skip(20);
+    if (info.game == EGame::GAME_Overhit)
+        reader.skip(20);
     if (reader.hasFailed())
         return std::unexpected(reader.getError());
     if (info.version < EPakFileVersion::FNameBasedCompressionMethod)
@@ -836,8 +921,16 @@ Result<std::uint32_t> readPakEntry(ByteReader& reader, const FPakInfo& info, Pak
         }
         entry.blockCount = count;
     }
-    std::uint8_t flags = reader.read<std::uint8_t>();
-    entry.compressionBlockSize = reader.read<std::uint32_t>();
+    std::uint8_t flags = 0;
+    if (info.game == EGame::GAME_Back4Blood) {
+        entry.compressionBlockSize = reader.read<std::uint32_t>();
+        flags = reader.read<std::uint8_t>();
+    } else {
+        flags = reader.read<std::uint8_t>();
+        if (hasSeaOfThievesFlagsPadding(info))
+            reader.skip(1);
+        entry.compressionBlockSize = reader.read<std::uint32_t>();
+    }
     if (info.game == EGame::GAME_ConanExiles)
         reader.skip(4);
     if (info.game == EGame::GAME_TEKKEN7)
@@ -990,7 +1083,8 @@ Result<PakPrimaryIndex> parsePakPrimaryIndex(std::span<const std::byte> index, c
         encodedSize = reader.readCount(1);
     }
     primary.encodedEntries = reader.readBytes(encodedSize);
-    std::uint32_t nonEncodedCount = reader.readCount(entryHeaderSize);
+    //! Bringer stores no count of the entries that are not encoded.
+    std::uint32_t nonEncodedCount = game == EGame::GAME_Bringer ? 0 : reader.readCount(entryHeaderSize);
     if (reader.hasFailed())
         return std::unexpected(reader.getError());
     if (entryCount < 0)

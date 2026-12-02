@@ -305,3 +305,124 @@ TEST(pakMountPointOffsetSkipsLeadingFields) {
     info.version = EPakFileVersion::FNameBasedCompressionMethod;
     CHECK(ue5parse::getPakMountPointOffset(info) == 0);
 }
+
+TEST(overhitPakFooterHasNoGuid) {
+    Writer footer;
+    footer.put<std::uint8_t>(1);
+    footer.put<std::uint32_t>(FPakInfo::magic);
+    footer.put<std::int32_t>(8);
+    footer.zeros(8);
+    footer.put<std::int64_t>(0x4000);
+    footer.put<std::int64_t>(0x200);
+    footer.zeros(20);
+    auto info = parsePakInfo(footer.span(), EGame::GAME_Overhit);
+    REQUIRE(info.has_value());
+    CHECK(info->encryptedIndex);
+    CHECK(info->indexOffset == 0x4000);
+    CHECK(info->indexSize == 0x200);
+}
+
+TEST(back4BloodPakFooterBothLayouts) {
+    Writer first;
+    first.put<std::int32_t>(8);
+    first.put<std::uint32_t>(0x18772);
+    first.put<std::uint8_t>(0);
+    first.zeros(16);
+    first.put<std::int64_t>(0x4000);
+    first.put<std::int64_t>(0x80);
+    first.zeros(20);
+    first.put<std::uint8_t>(0);
+    first.name("Oodle");
+    first.zeros(222 - first.bytes.size());
+    auto info = parsePakInfo(first.span(), EGame::GAME_Back4Blood);
+    REQUIRE(info.has_value());
+    CHECK(info->indexOffset == 0x4000);
+    CHECK(info->indexSize == 0x80);
+    CHECK(info->getMethodName(1) == "Oodle");
+
+    Writer second;
+    second.put<std::int32_t>(8);
+    second.put<std::uint32_t>(0x18772);
+    second.zeros(16);
+    second.put<std::uint8_t>(0);
+    for (int i = 0; i < 20; i++)
+        second.put<std::uint8_t>(0xFF);
+    second.put<std::int64_t>(0x90);
+    second.put<std::int64_t>(0x5000);
+    second.put<std::uint8_t>(0);
+    second.name("Oodle");
+    second.zeros(222 - second.bytes.size());
+    info = parsePakInfo(second.span(), EGame::GAME_Back4Blood);
+    REQUIRE(info.has_value());
+    CHECK(info->indexOffset == 0x5000);
+    CHECK(info->indexSize == 0x90);
+    CHECK(info->getMethodName(1) == "Oodle");
+}
+
+TEST(silverPalacePakFooterXorsIndex) {
+    constexpr std::uint64_t mask = 0x8b3c9f2a5e1d7046;
+    Writer footer;
+    writeStandardFooter(footer, 0x12E15A6F, 11, static_cast<std::int64_t>(0x6000 ^ mask), static_cast<std::int64_t>(0x300 ^ mask));
+    footer.zeros(FPakInfo::methodNameLength * 5);
+    auto info = parsePakInfo(footer.span(), EGame::GAME_SilverPalace);
+    REQUIRE(info.has_value());
+    CHECK(info->indexOffset == 0x6000);
+    CHECK(info->indexSize == 0x300);
+}
+
+TEST(lordOfMysteriesPakFooterHashFirst) {
+    Writer footer;
+    footer.zeros(16);
+    footer.put<std::uint8_t>(0);
+    footer.put<std::uint32_t>(FPakInfo::magic);
+    footer.put<std::uint32_t>(11u | 0x80000000u);
+    footer.zeros(20);
+    footer.put<std::int64_t>(0x7000);
+    footer.put<std::int64_t>(0x400 << 1);
+    footer.name("Oodle");
+    footer.zeros(FPakInfo::methodNameLength * 4);
+    auto info = parsePakInfo(footer.span(), EGame::GAME_LordOfMysteries);
+    REQUIRE(info.has_value());
+    CHECK(info->version == EPakFileVersion::Fnv64BugFix);
+    CHECK(info->indexOffset == 0x7000);
+    CHECK(info->indexSize == 0x400);
+    CHECK(info->getMethodName(1) == "Oodle");
+}
+
+TEST(archeAgeChroniclesPakFooterSkipsAfterMagic) {
+    Writer footer;
+    footer.zeros(16);
+    footer.put<std::uint8_t>(0);
+    footer.put<std::uint32_t>(0x5835F00D);
+    footer.zeros(8);
+    footer.put<std::int32_t>(11);
+    footer.put<std::int64_t>(0x8000);
+    footer.put<std::int64_t>(0x500);
+    footer.zeros(20);
+    footer.name("Oodle");
+    footer.zeros(229 - footer.bytes.size());
+    auto info = parsePakInfo(footer.span(), EGame::GAME_ArcheAgeChronicles);
+    REQUIRE(info.has_value());
+    CHECK(info->indexOffset == 0x8000);
+    CHECK(info->indexSize == 0x500);
+    CHECK(info->getMethodName(1) == "Oodle");
+}
+
+TEST(customGameLegacyFlagsSelectOodle) {
+    CHECK(readLegacyMethod(EGame::GAME_SeaOfThieves, 0x408) == 3);
+    CHECK(readLegacyMethod(EGame::GAME_WhatRemainsofEdithFinch, 0x40) == 3);
+}
+
+TEST(archeAgeWarEncodedHeaderPadding) {
+    FPakInfo info;
+    info.game = EGame::GAME_ArcheAgeWar;
+    info.version = EPakFileVersion::Fnv64BugFix;
+    Writer encoded;
+    encoded.put<std::uint32_t>((1u << 31) | (1u << 30));
+    encoded.put<std::uint32_t>(0x100);
+    encoded.put<std::uint32_t>(0x10);
+    PakEntries entries;
+    auto entry = decodePakEntry(encoded.span(), 0, info, entries);
+    REQUIRE(entry.has_value());
+    CHECK(entries.entries[*entry].getHeaderSize(info) == 54);
+}

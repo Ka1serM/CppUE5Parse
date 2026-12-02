@@ -656,7 +656,17 @@ Result<void> parsePakLegacyIndex(ByteReader& reader, const FPakInfo& info, Arena
     return reader.getResult();
 }
 
-//! Delta Force XORs its pak data with a byte that its primary index starts with four times; Dead by Daylight XORs its index with footer data.
+//! Lord of Mysteries also names its paks .upak.
+bool isPakName(std::string_view name, EGame game) {
+    return endsWithIgnoreCase(name, ".pak") || (game == EGame::GAME_LordOfMysteries && endsWithIgnoreCase(name, ".upak"));
+}
+
+//! Sea of Thieves pak version 4 leaves its index plain but encrypts each string in it with AES.
+bool isSeaOfThievesIndex(const FPakInfo& info) {
+    return info.game == EGame::GAME_SeaOfThieves && info.version == EPakFileVersion::IndexEncryption;
+}
+
+//! Delta Force XORs its pak data with the first byte of its primary index; Dead by Daylight XORs its index with footer data.
 Result<void> unmaskPakIndex(FPakInfo& info, std::span<std::byte> bytes) {
     if ((info.game == EGame::GAME_DeadByDaylight || info.game == EGame::GAME_DeadByDaylight_Old) && info.customEncryptionDataSize == 28)
         for (std::size_t i = 0; i < bytes.size(); i++)
@@ -664,7 +674,7 @@ Result<void> unmaskPakIndex(FPakInfo& info, std::span<std::byte> bytes) {
     if (info.game != EGame::GAME_DeltaForce)
         return {};
     if (info.customEncryptionDataSize == 0) {
-        if (bytes.size() < 4 || bytes[1] != bytes[0] || bytes[2] != bytes[0] || bytes[3] != bytes[0])
+        if (bytes.empty())
             return fail(ErrorCode::BadAesKey, "readPakIndex.deltaForceMask");
         std::fill_n(info.customEncryptionData.begin(), 8, bytes[0]);
         info.customEncryptionDataSize = 8;
@@ -679,13 +689,13 @@ Result<std::vector<std::byte>> readPakIndex(const FileSource& file, FPakInfo& in
     bool ctr = info.encryptionMethod == EncryptionMethod::AesCtr;
     if (offset > file.getSize() || size > file.getSize() - offset || size > SIZE_MAX)
         return fail(ErrorCode::InvalidData, "readPakIndex.range", offset);
-    if (info.encryptedIndex && !ctr && size % 16 != 0)
+    if (info.encryptedIndex && !ctr && !isSeaOfThievesIndex(info) && size % 16 != 0)
         return fail(ErrorCode::InvalidData, "readPakIndex.size", offset);
     std::vector<std::byte> bytes(static_cast<std::size_t>(size));
     Result<void> read = file.read(offset, bytes);
     if (!read)
         return std::unexpected(read.error());
-    if (!info.encryptedIndex)
+    if (!info.encryptedIndex || isSeaOfThievesIndex(info))
         return bytes;
     DecryptRequest request;
     request.data = bytes;
@@ -787,8 +797,63 @@ Result<void> parseGameForPeaceIndex(ByteReader& reader, const FileSource& file, 
     return directories.getResult();
 }
 
+Result<std::string_view> readSeaOfThievesString(ByteReader& reader, const FPakInfo& info, const Decryptor& decryptor, Arena& storage) {
+    std::int32_t length = reader.read<std::int32_t>();
+    std::uint32_t storedSize = reader.readCount(1);
+    std::span<const std::byte> stored = reader.readBytes(storedSize);
+    if (reader.hasFailed())
+        return std::unexpected(reader.getError());
+    if (length < 0 || static_cast<std::uint32_t>(length) > storedSize)
+        return fail(ErrorCode::InvalidData, "readSeaOfThievesString.length");
+    std::vector<std::byte> bytes(stored.begin(), stored.end());
+    DecryptRequest request;
+    request.data = bytes;
+    request.keyGuid = info.encryptionKeyGuid;
+    request.part = EncryptedPart::PakIndex;
+    request.game = info.game;
+    Result<void> decrypted = decryptor.decrypt(request);
+    if (!decrypted)
+        return std::unexpected(decrypted.error());
+    std::string_view text{reinterpret_cast<const char*>(bytes.data()), static_cast<std::size_t>(length)};
+    while (!text.empty() && text.back() == 0)
+        text.remove_suffix(1);
+    return storage.copy(text);
+}
+
+Result<void> parseSeaOfThievesIndex(std::span<const std::byte> index, const FPakInfo& info, const Decryptor* decryptor, Arena& storage, DirectoryTree& tree,
+                                    PakEntries& entries) {
+    if (decryptor == nullptr || !decryptor->hasKey(info.encryptionKeyGuid))
+        return fail(ErrorCode::MissingKey, "parseSeaOfThievesIndex.key");
+    ByteReader reader{index};
+    reader.skip(2);
+    Result<std::string_view> mountPoint = readSeaOfThievesString(reader, info, *decryptor, storage);
+    if (!mountPoint)
+        return std::unexpected(mountPoint.error());
+    tree.mountPoint = normalizeMountPoint(*mountPoint, info.game);
+    if (tree.mountPoint.empty() && *mountPoint != "../../../")
+        return fail(ErrorCode::BadAesKey, "parseSeaOfThievesIndex.mountPoint");
+    std::uint32_t count = reader.readCount(8);
+    entries.entries.reserve(count);
+    DirectoryBuilder builder(tree, storage);
+    for (std::uint32_t i = 0; i < count && !reader.hasFailed(); i++) {
+        Result<std::uint32_t> entry = readPakEntry(reader, info, entries);
+        if (!entry)
+            return std::unexpected(entry.error());
+        Result<std::string_view> path = readSeaOfThievesString(reader, info, *decryptor, storage);
+        if (!path)
+            return std::unexpected(path.error());
+        Result<void> added = addLegacyFile(builder, *path, *entry);
+        if (!added)
+            return added;
+    }
+    tree.fileNames.shrink_to_fit();
+    return reader.getResult();
+}
+
 Result<void> readLegacyTree(const FileSource& file, std::span<const std::byte> index, FPakInfo& info, const MountInput& input, MountedArchive& archive,
                             PakEntries& entries) {
+    if (isSeaOfThievesIndex(info))
+        return parseSeaOfThievesIndex(index, info, input.decryptor, *archive.storage, archive.tree, entries);
     ByteReader reader{index};
     bool wide = false;
     std::span<const std::byte> mountPoint = reader.readStringBytes(wide);
@@ -862,7 +927,7 @@ Result<MountedArchive> mountPak(std::unique_ptr<FileSource>& source, MountInput&
             return std::unexpected(decoded.error());
     }
     std::span<const std::byte> primaryView = *primaryBytes;
-    if (!hasValidMountPoint(primaryView.subspan(std::min(getPakMountPointOffset(*info), primaryView.size())))) {
+    if (!isSeaOfThievesIndex(*info) && !hasValidMountPoint(primaryView.subspan(std::min(getPakMountPointOffset(*info), primaryView.size())))) {
         if (info->encryptedIndex)
             return fail(ErrorCode::BadAesKey, "readArchives.mountPoint");
         return fail(ErrorCode::InvalidData, "readArchives.mountPoint");
@@ -903,7 +968,7 @@ Result<ArchiveSet> readArchives(std::vector<std::unique_ptr<FileSource>> sources
             continue;
         }
         index.add(name, i);
-        if (endsWithIgnoreCase(name, ".utoc") || endsWithIgnoreCase(name, ".pak"))
+        if (endsWithIgnoreCase(name, ".utoc") || isPakName(name, game))
             roots.push_back(i);
     }
 
@@ -917,7 +982,7 @@ Result<ArchiveSet> readArchives(std::vector<std::unique_ptr<FileSource>> sources
             results[i] = fail(ErrorCode::Cancelled, "readArchives");
             return;
         }
-        if (endsWithIgnoreCase(rootFiles[i]->getName(), ".pak"))
+        if (isPakName(rootFiles[i]->getName(), game))
             results[i] = mountPak(rootFiles[i], input);
         else
             results[i] = mountIoStore(*rootFiles[i], input);
