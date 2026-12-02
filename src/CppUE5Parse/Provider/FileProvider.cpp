@@ -58,6 +58,7 @@ struct FileProvider::Cache {
     std::vector<std::string> legacyNames;
     ankerl::unordered_dense::map<std::uint64_t, std::uint32_t, IdHash> legacyById;
     std::unique_ptr<PackageSlot[]> legacyPackages;
+    ankerl::unordered_dense::map<std::uint64_t, FileEntry, IdHash> textureFileCaches;
     std::mutex registriesMutex;
     ankerl::unordered_dense::map<std::string, std::unique_ptr<RegistrySlot>> registries;
 };
@@ -121,6 +122,11 @@ void FileProvider::indexLegacyPackages() const {
         for (const FileEntry& file : game.files.getFiles()) {
             if (!unreal3 && !isPackageFileName(game.files.getFileName(file)))
                 continue;
+            std::optional<std::string> cacheName = unreal3 ? getUE3TextureFileCacheName(game.files.getFileName(file)) : std::nullopt;
+            if (cacheName) {
+                cache->textureFileCaches.try_emplace(FPackageId::fromName(*cacheName).value, file);
+                continue;
+            }
             std::optional<std::string> name = unreal3 ? getUE3PackageName(game.files.getFileName(file)) : getLegacyPackageName(game.files.writePath(file, buffer));
             if (!name)
                 continue;
@@ -132,6 +138,14 @@ void FileProvider::indexLegacyPackages() const {
         }
         cache->legacyPackages = std::make_unique<PackageSlot[]>(cache->legacyFiles.size());
     });
+}
+
+std::optional<FileEntry> FileProvider::findTextureFileCache(std::string_view name) const {
+    indexLegacyPackages();
+    auto found = cache->textureFileCaches.find(FPackageId::fromName(name).value);
+    if (found == cache->textureFileCaches.end())
+        return std::nullopt;
+    return found->second;
 }
 
 Result<const Package*> FileProvider::loadLegacyPackage(FPackageId id, std::stop_token stop) const {

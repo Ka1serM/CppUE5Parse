@@ -5,6 +5,8 @@
 #include "Engine/Source/Runtime/Engine/Engine/LightMapTexture2D.h"
 #include "Engine/Source/Runtime/Engine/Engine/Texture2D.h"
 #include "Engine/Source/Runtime/Engine/Engine/TextureCube.h"
+#include "Engine/Source/Runtime/CoreUObject/UObject/UnknownProperties.h"
+#include "Engine/Source/Runtime/CoreUObject/UObject/UnrealType.h"
 #include "Engine/Source/Runtime/Engine/EngineUtils.h"
 
 namespace ue5parse::runtime {
@@ -15,6 +17,46 @@ bool IsUE4(const FArchive& Ar) {
     return Ar.GetGame() < EGame::GAME_UE5_0;
 }
 
+bool IsUE3(const FArchive& Ar) {
+    return Ar.GetGame() < EGame::GAME_UE4_0;
+}
+
+EPixelFormat GetPixelFormatByName(FName Name) {
+    //! UE3 names the BGRA byte order of Direct3D A8R8G8B8.
+    if (Name == FName("PF_A8R8G8B8"))
+        return EPixelFormat::PF_B8G8R8A8;
+    const int64 Value = UTexture::GetPixelFormatEnum()->GetValueByName(Name);
+    return Value == INDEX_NONE ? EPixelFormat::PF_Unknown : static_cast<EPixelFormat>(Value);
+}
+
+//! A UE3 byte property stores the value of EPixelFormat without its name before version 633; the first values match.
+EPixelFormat GetLegacyPixelFormat(uint8 Value) {
+    if (Value == 2)
+        return EPixelFormat::PF_B8G8R8A8;
+    return Value <= static_cast<uint8>(EPixelFormat::PF_ShadowDepth) ? static_cast<EPixelFormat>(Value) : EPixelFormat::PF_Unknown;
+}
+
+EPixelFormat GetLoadedPixelFormat(FArchive& Ar, const UObject* Object) {
+    const FLoadedPropertyValue Found = FindLoadedPropertyValue(Ar, Object->GetClass(), Object, FName("Format"));
+    if (const FNameProperty* Name = CastField<FNameProperty>(Found.Property))
+        return GetPixelFormatByName(Name->GetPropertyValue(Found.Value));
+    if (const FByteProperty* Byte = CastField<FByteProperty>(Found.Property))
+        return GetLegacyPixelFormat(Byte->GetPropertyValue(Found.Value));
+    return EPixelFormat::PF_Unknown;
+}
+
+void SkipLegacyMips(FArchive& Ar) {
+    const int32 NumMips = Ar.ReadCount(12);
+    for (int32 MipIndex = 0; MipIndex < NumMips && !Ar.IsError(); MipIndex++)
+        FTexture2DMipMap().SerializeLegacy(Ar, FName());
+}
+
+}
+
+void FTexture2DMipMap::SerializeLegacy(FArchive& Ar, FName TextureFileCacheName) {
+    BulkData.Serialize(Ar);
+    BulkData.SetTextureFileCache(TextureFileCacheName);
+    Ar << SizeX << SizeY;
 }
 
 void FTexture2DMipMap::Serialize(FArchive& Ar, bool bSerializeMipData) {
@@ -87,8 +129,7 @@ void FTexturePlatformData::SerializeCooked(FArchive& Ar, bool bSerializeMipData)
         Ar << PixelFormatString;
         PixelFormatName = FName(PixelFormatString.ToUtf8());
     }
-    const int64 PixelFormatValue = UTexture::GetPixelFormatEnum()->GetValueByName(PixelFormatName);
-    PixelFormat = PixelFormatValue == INDEX_NONE ? EPixelFormat::PF_Unknown : static_cast<EPixelFormat>(PixelFormatValue);
+    PixelFormat = GetPixelFormatByName(PixelFormatName);
     if (Game == EGame::GAME_DragonQuestXI)
         Ar.SkipBytes(4);
     if (Game == EGame::GAME_FinalFantasy7Remake && (PackedData & 0xFFFF) == 16384)
@@ -145,9 +186,43 @@ void UTexture::Serialize(FArchive& Ar) {
     if (Ar.GetGame() == EGame::GAME_WorldofJadeDynasty || Ar.GetGame() == EGame::GAME_RocoKingdomWorld)
         Ar.SkipBytes(16);
     Super::Serialize(Ar);
+    if (IsUE3(Ar)) {
+        FByteBulkData SourceArt;
+        SourceArt.Serialize(Ar);
+        return;
+    }
     FStripDataFlags StripFlags(Ar);
     if (!StripFlags.IsEditorDataStripped())
         Ar.SetError(ErrorCode::UnsupportedVersion, "UTexture.EditorData");
+}
+
+void UTexture::SerializeLegacyPlatformData(FArchive& Ar) {
+    PlatformData.SizeX = GetLoadedIntPropertyValue(Ar, this, FName("SizeX"));
+    PlatformData.SizeY = GetLoadedIntPropertyValue(Ar, this, FName("SizeY"));
+    PlatformData.PixelFormat = GetLoadedPixelFormat(Ar, this);
+    if (Ar.UEVer() < EUnrealEngineObjectUE3Version::RENDERING_REFACTOR) {
+        int32 Format = 0;
+        Ar << PlatformData.SizeX << PlatformData.SizeY << Format;
+        PlatformData.PixelFormat = GetLegacyPixelFormat(static_cast<uint8>(Format));
+    }
+    PlatformData.PackedData = 1;
+    const FName TextureFileCacheName = GetLoadedNamePropertyValue(Ar, this, FName("TextureFileCacheName"));
+    const int32 NumMips = Ar.ReadCount(12);
+    PlatformData.Mips.Empty(NumMips);
+    for (int32 MipIndex = 0; MipIndex < NumMips && !Ar.IsError(); MipIndex++)
+        PlatformData.Mips[PlatformData.Mips.AddDefaulted()].SerializeLegacy(Ar, TextureFileCacheName);
+    if (Ar.UEVer() >= EUnrealEngineObjectUE3Version::ADDED_TEXTURE_FILECACHE_GUIDS)
+        Ar.SkipBytes(sizeof(FGuid));
+    if (Ar.UEVer() >= EUnrealEngineObjectUE3Version::ADDED_CACHED_IPHONE_DATA)
+        SkipLegacyMips(Ar);
+    if (Ar.UEVer() >= EUnrealEngineObjectUE3Version::VERSION_NUMBER_FIX_FOR_FLASH_TEXTURES) {
+        Ar.SkipBytes(sizeof(int32));
+        SkipLegacyMips(Ar);
+        FByteBulkData CachedFlashMips;
+        CachedFlashMips.Serialize(Ar);
+    }
+    if (Ar.UEVer() >= EUnrealEngineObjectUE3Version::ANDROID_ETC_SEPARATED)
+        SkipLegacyMips(Ar);
 }
 
 void UTexture::SerializeCookedPlatformData(FArchive& Ar, bool bSerializeMipData) {
@@ -196,6 +271,10 @@ void UTexture2D::Serialize(FArchive& Ar) {
     Super::Serialize(Ar);
     if (Ar.IsError())
         return;
+    if (IsUE3(Ar)) {
+        SerializeLegacyPlatformData(Ar);
+        return;
+    }
     FStripDataFlags StripFlags(Ar);
     bool bCooked = false;
     Ar << bCooked;
@@ -211,6 +290,11 @@ void UTextureCube::Serialize(FArchive& Ar) {
     Super::Serialize(Ar);
     if (Ar.IsError())
         return;
+    if (IsUE3(Ar)) {
+        if (Ar.UEVer() < EUnrealEngineObjectUE3Version::RENDERING_REFACTOR)
+            Ar.SkipBytes(sizeof(int32) * 2 + sizeof(uint8) + sizeof(int32));
+        return;
+    }
     FStripDataFlags StripFlags(Ar);
     bool bCooked = false;
     Ar << bCooked;

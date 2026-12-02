@@ -610,9 +610,14 @@ std::optional<std::string> getLegacyPackageName(std::string_view path) {
     return name;
 }
 
-std::optional<std::string> getUE3PackageName(std::string_view path) {
-    static constexpr std::string_view extensions[] = {"upk", "xxx", "udk", "u", "mbamap", "sword", "rbd", "aa3", "ut3", "ut2", "utx",
-                                                      "unr", "umx", "uax", "usx", "ukx", "map", "lm", "s8m", "ccpk", "mo"};
+namespace {
+
+struct UE3FileName {
+    std::string_view stem;
+    std::string extension;
+};
+
+std::optional<UE3FileName> splitUE3FileName(std::string_view path) {
     std::size_t slash = path.rfind('/');
     std::string_view fileName = slash == std::string_view::npos ? path : path.substr(slash + 1);
     std::size_t dot = fileName.rfind('.');
@@ -620,9 +625,25 @@ std::optional<std::string> getUE3PackageName(std::string_view path) {
         return std::nullopt;
     std::string extension(fileName.substr(dot + 1));
     std::ranges::transform(extension, extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
-    if (std::ranges::find(extensions, std::string_view(extension)) == std::end(extensions))
+    return UE3FileName{fileName.substr(0, dot), std::move(extension)};
+}
+
+}
+
+std::optional<std::string> getUE3PackageName(std::string_view path) {
+    static constexpr std::string_view extensions[] = {"upk", "xxx", "udk", "u", "mbamap", "sword", "rbd", "aa3", "ut3", "ut2", "utx",
+                                                      "unr", "umx", "uax", "usx", "ukx", "map", "lm", "s8m", "ccpk", "mo"};
+    std::optional<UE3FileName> name = splitUE3FileName(path);
+    if (!name || std::ranges::find(extensions, std::string_view(name->extension)) == std::end(extensions))
         return std::nullopt;
-    return std::string(fileName.substr(0, dot));
+    return std::string(name->stem);
+}
+
+std::optional<std::string> getUE3TextureFileCacheName(std::string_view path) {
+    std::optional<UE3FileName> name = splitUE3FileName(path);
+    if (!name || name->extension != "tfc")
+        return std::nullopt;
+    return std::string(name->stem);
 }
 
 LegacyPackageFiles findLegacyPackageFiles(const FileSystem& fileSystem, FileEntry header, std::string_view headerPath) {

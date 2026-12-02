@@ -64,6 +64,8 @@ struct FLoadedPropertyValue {
 FLoadedPropertyValue FindLoadedPropertyValue(FArchive& Ar, const UStruct* Struct, const void* Container, FName Name);
 bool GetLoadedBoolPropertyValue(FArchive& Ar, const UObject* Object, FName Name);
 uint8 GetLoadedBytePropertyValue(FArchive& Ar, const UObject* Object, FName Name);
+int32 GetLoadedIntPropertyValue(FArchive& Ar, const UObject* Object, FName Name);
+FName GetLoadedNamePropertyValue(FArchive& Ar, const UObject* Object, FName Name);
 UObject* GetLoadedObjectPropertyValue(FArchive& Ar, const UObject* Object, FName Name);
 
 }

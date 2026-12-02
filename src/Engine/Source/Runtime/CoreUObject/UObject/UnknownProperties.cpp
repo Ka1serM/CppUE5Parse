@@ -269,6 +269,18 @@ uint8 GetLoadedBytePropertyValue(FArchive& Ar, const UObject* Object, FName Name
     return Byte == nullptr ? 0 : Byte->GetPropertyValue(Found.Value);
 }
 
+int32 GetLoadedIntPropertyValue(FArchive& Ar, const UObject* Object, FName Name) {
+    const FLoadedPropertyValue Found = FindLoadedPropertyValue(Ar, Object->GetClass(), Object, Name);
+    const FIntProperty* Int = CastField<FIntProperty>(Found.Property);
+    return Int == nullptr ? 0 : Int->GetPropertyValue(Found.Value);
+}
+
+FName GetLoadedNamePropertyValue(FArchive& Ar, const UObject* Object, FName Name) {
+    const FLoadedPropertyValue Found = FindLoadedPropertyValue(Ar, Object->GetClass(), Object, Name);
+    const FNameProperty* NameProperty = CastField<FNameProperty>(Found.Property);
+    return NameProperty == nullptr ? FName() : NameProperty->GetPropertyValue(Found.Value);
+}
+
 UObject* GetLoadedObjectPropertyValue(FArchive& Ar, const UObject* Object, FName Name) {
     const FLoadedPropertyValue Found = FindLoadedPropertyValue(Ar, Object->GetClass(), Object, Name);
     const FObjectPropertyBase* Reference = CastField<FObjectPropertyBase>(Found.Property);

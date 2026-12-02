@@ -38,6 +38,8 @@ class FByteBulkData {
 public:
     void Serialize(FArchive& Ar);
 
+    //! A UE3 payload in a separate file is in the texture file cache that its texture names.
+    void SetTextureFileCache(FName Name) { TextureFileCacheName = Name; }
     int64 GetElementCount() const { return SizeOnDisk; }
     bool IsAvailable() const;
     std::size_t GetPayloadSize() const;
@@ -46,7 +48,9 @@ public:
 
 private:
     void SerializeLegacy(FArchive& Ar);
+    bool IsLegacy() const;
     bool IsLegacyCompressed() const;
+    Result<void> ReadLegacyInto(std::span<std::byte> Output) const;
     int64 GetOffsetFixUp() const;
     uint64 GetEndOfFileOffset() const;
 
@@ -58,6 +62,7 @@ private:
     int64 OffsetInFile = 0;
     uint8 CookedIndex = 0;
     int64 InlineChunkOffset = -1;
+    FName TextureFileCacheName;
 };
 
 struct FFormatContainer {

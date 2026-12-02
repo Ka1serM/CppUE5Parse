@@ -71,6 +71,7 @@ public:
 
 protected:
     void SerializeCookedPlatformData(FArchive& Ar, bool bSerializeMipData);
+    void SerializeLegacyPlatformData(FArchive& Ar);
 
     FTexturePlatformData PlatformData;
 };

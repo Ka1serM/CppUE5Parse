@@ -64,9 +64,44 @@ void FByteBulkData::SerializeLegacy(FArchive& Ar) {
     Ar.SkipBytes(SizeOnDisk);
 }
 
+bool FByteBulkData::IsLegacy() const {
+    return Linker != nullptr && Linker->GetPackage().getProvider().getGame() < EGame::GAME_UE4_0;
+}
+
 bool FByteBulkData::IsLegacyCompressed() const {
-    return Linker != nullptr && Linker->GetPackage().getFileVersion().fileVersionUE4 == 0
-           && (BulkDataFlags & (LegacyCompressedZlib | LegacyCompressedLzo)) != 0;
+    return IsLegacy() && (BulkDataFlags & (LegacyCompressedZlib | LegacyCompressedLzo)) != 0;
+}
+
+Result<void> FByteBulkData::ReadLegacyInto(std::span<std::byte> Output) const {
+    const ue5parse::Package& Package = Linker->GetPackage();
+    const ue5parse::FileProvider& Provider = Package.getProvider();
+    const bool bCompressed = IsLegacyCompressed();
+    std::vector<std::byte> Compressed(bCompressed ? static_cast<std::size_t>(SizeOnDisk) : 0);
+    const std::span<std::byte> Stored = bCompressed ? std::span<std::byte>(Compressed) : Output;
+    if ((BulkDataFlags & LegacyStoreInSeparateFile) != 0) {
+        const std::optional<ue5parse::FileEntry> Cache =
+            TextureFileCacheName.isNone() ? std::nullopt : Provider.findTextureFileCache(TextureFileCacheName.getText());
+        if (!Cache)
+            return fail(ErrorCode::MissingChunk, "FByteBulkData.Legacy.TextureFileCache");
+        FLoaderUnlock Unlock;
+        Result<void> Read = Provider.getFiles().readFile(*Cache, static_cast<uint64>(OffsetInFile), Stored);
+        if (!Read)
+            return Read;
+    } else {
+        if (InlineChunkOffset < 0)
+            return fail(ErrorCode::MissingChunk, "FByteBulkData.Legacy.Payload");
+        FLoaderUnlock Unlock;
+        Result<void> Read = Package.readExportData(static_cast<uint64>(InlineChunkOffset), Stored);
+        if (!Read)
+            return Read;
+    }
+    if (!bCompressed)
+        return {};
+    const ue5parse::Decompressor* Decompressor =
+        Provider.getFiles().getCodecs().find(FName((BulkDataFlags & LegacyCompressedZlib) != 0 ? "Zlib" : "LZO"));
+    if (Decompressor == nullptr)
+        return fail(ErrorCode::UnknownCompression, "FByteBulkData.Legacy.Codec");
+    return ue5parse::decompressLegacyBlocks(Compressed, Output, *Decompressor);
 }
 
 void FByteBulkData::Serialize(FArchive& Ar) {
@@ -138,6 +173,9 @@ bool FByteBulkData::IsAvailable() const {
     if (InlineChunkOffset >= 0)
         return true;
     const ue5parse::Package& Package = Linker->GetPackage();
+    if (IsLegacy())
+        return (BulkDataFlags & LegacyStoreInSeparateFile) != 0 && !TextureFileCacheName.isNone()
+               && Package.getProvider().findTextureFileCache(TextureFileCacheName.getText()).has_value();
     if ((BulkDataFlags & (BULKDATA_PayloadInSeperateFile | BULKDATA_OptionalPayload)) == 0)
         return GetEndOfFileOffset() + static_cast<uint64>(SizeOnDisk) <= Package.getExportDataSize();
     return Package.getBulkDataSize(GetPayloadChunkType(BulkDataFlags), CookedIndex).has_value();
@@ -173,21 +211,9 @@ Result<void> FByteBulkData::ReadInto(std::span<std::byte> Output) const {
         return fail(ErrorCode::InvalidData, "FByteBulkData.ReadInto.Size");
     if (Output.empty())
         return {};
+    if (IsLegacy())
+        return ReadLegacyInto(Output);
     const ue5parse::Package& Package = Linker->GetPackage();
-    if (IsLegacyCompressed()) {
-        if (InlineChunkOffset < 0)
-            return fail(ErrorCode::MissingChunk, "FByteBulkData.Legacy.SeparateFile");
-        const ue5parse::Decompressor* Decompressor =
-            Package.getProvider().getFiles().getCodecs().find(FName((BulkDataFlags & LegacyCompressedZlib) != 0 ? "Zlib" : "LZO"));
-        if (Decompressor == nullptr)
-            return fail(ErrorCode::UnknownCompression, "FByteBulkData.Legacy.Codec");
-        std::vector<std::byte> Compressed(static_cast<std::size_t>(SizeOnDisk));
-        FLoaderUnlock Unlock;
-        Result<void> Read = Package.readExportData(static_cast<uint64>(InlineChunkOffset), Compressed);
-        if (!Read)
-            return Read;
-        return ue5parse::decompressLegacyBlocks(Compressed, Output, *Decompressor);
-    }
     if ((BulkDataFlags & (BULKDATA_SerializeCompressedZLIB | BULKDATA_CompressedLZO)) != 0)
         return fail(ErrorCode::UnknownCompression, "FByteBulkData.Compressed");
     if (InlineChunkOffset >= 0) {

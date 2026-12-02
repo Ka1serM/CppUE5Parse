@@ -49,6 +49,7 @@ std::optional<std::string> getLegacyPackageName(std::string_view path);
 
 //! A UE3 package is found by its file name without folder and extension.
 std::optional<std::string> getUE3PackageName(std::string_view path);
+std::optional<std::string> getUE3TextureFileCacheName(std::string_view path);
 
 LegacyPackageFiles findLegacyPackageFiles(const FileSystem& fileSystem, FileEntry header, std::string_view headerPath);
 
