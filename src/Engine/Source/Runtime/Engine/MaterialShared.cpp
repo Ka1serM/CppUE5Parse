@@ -83,7 +83,7 @@ void Unfreeze(FMemoryImageReader& Reader, FPreshaderData& Value) {
         Reader.ReadArray(Value.Names, 4u, [](FMemoryImageReader& Element, FName& Name) { Name = Element.ReadScriptName(); });
     if (Reader.GetGame() >= EGame::GAME_UE5_0 && Reader.GetGame() < EGame::GAME_UE5_1) {
         Reader.ReadArray(Value.NameOffsets);
-    } else if (Reader.GetGame() >= EGame::GAME_UE5_1 && !bHasPreshader2) {
+    } else if (Reader.GetGame() >= EGame::GAME_UE5_1 && !bHasPreshader2 && Reader.GetGame() != EGame::GAME_GearsofWarEDay) {
         Reader.ReadArray(Value.StructTypes);
         Reader.ReadArray(Value.StructComponentTypes);
     }
@@ -118,7 +118,8 @@ void UnfreezeUE4(FMemoryImageReader& Reader, FRHIUniformBufferLayoutInitializer&
 }
 
 void Unfreeze(FMemoryImageReader& Reader, FRHIUniformBufferLayoutInitializer& Value) {
-    if (Reader.GetGame() < EGame::GAME_UE5_0) {
+    //! Need for Speed Mobile writes the UE 5 layout initializer.
+    if (Reader.GetGame() < EGame::GAME_UE5_0 && Reader.GetGame() != EGame::GAME_NeedForSpeedMobile) {
         UnfreezeUE4(Reader, Value);
         return;
     }
@@ -229,6 +230,8 @@ void UnfreezeUE4(FMemoryImageReader& Reader, FUniformExpressionSet& Value) {
     for (EMaterialTextureParameterType Type : TextureParameterTypesUE4)
         Reader.ReadArray(Value.UniformTextureParameters[static_cast<uint32>(Type)], Alignment,
                          [](FMemoryImageReader& Element, FMaterialTextureParameterInfo& Parameter) { Unfreeze(Element, Parameter); });
+    if (Reader.GetGame() == EGame::GAME_WutheringWaves)
+        Reader.Skip(16);
     Reader.ReadArray(Value.UniformExternalTextureParameters, Alignment,
                      [](FMemoryImageReader& Element, FMaterialExternalTextureParameterInfo& Parameter) { Unfreeze(Element, Parameter); });
     Reader.ReadStruct(Value.UniformPreshaderData);
@@ -247,7 +250,7 @@ void Unfreeze(FMemoryImageReader& Reader, FUniformExpressionSet& Value) {
         UnfreezeUE4(Reader, Value);
         return;
     }
-    if (Game >= EGame::GAME_UE5_6)
+    if (Game >= EGame::GAME_UE5_6 && Game != EGame::GAME_GearsofWarEDay)
         Reader.ReadArray(Value.UniformParameterEvaluations);
     //! Aion 2 writes a second array of numeric parameters before the preshaders.
     if (Game == EGame::GAME_Aion2) {
@@ -292,6 +295,8 @@ void Unfreeze(FMemoryImageReader& Reader, FUniformExpressionSet& Value) {
     Reader.ReadArray(Value.UniformExternalTextureParameters);
     if (Game >= EGame::GAME_UE5_5 && Game != EGame::GAME_FateTrigger)
         Reader.ReadArray(Value.UniformTextureCollectionParameters);
+    if (Game == EGame::GAME_LordOfMysteries)
+        Reader.Skip(120);
     Value.UniformPreshaderBufferSize = Reader.Read<uint32>();
     if (Game >= EGame::GAME_UE5_9) {
         Value.UniformPreshaderHalfHead = Reader.Read<uint16>();
@@ -299,6 +304,8 @@ void Unfreeze(FMemoryImageReader& Reader, FUniformExpressionSet& Value) {
     }
     Reader.ReadStruct(Value.UniformPreshaderData);
     Reader.ReadArray(Value.DefaultValues);
+    if (Game == EGame::GAME_LordOfMysteries)
+        Reader.Skip(16);
     Reader.ReadArray(Value.VTStacks);
     if (Game >= EGame::GAME_UE5_7 || Game == EGame::GAME_FateTrigger)
         Reader.ReadArray(Value.MaterialCacheTagStacks);
@@ -507,7 +514,7 @@ void FMaterialShaderMapId::Serialize(FArchive& Ar) {
     else
         Ar << Quality;
     Ar << Feature;
-    if (Game == EGame::GAME_ArenaBreakoutInfinite)
+    if (Game == EGame::GAME_ArenaBreakoutInfinite || Game == EGame::GAME_ArenaBreakoutMobile)
         Ar.SkipBytes(4);
     //! Roco Kingdom World swaps the quality and the feature level.
     if (Game == EGame::GAME_RocoKingdomWorld) {
@@ -802,7 +809,7 @@ private:
             if (Index == 0 && Loc.Offset != 0u)
                 SetError(ErrorCode::InvalidData, "FMaterialResourceProxyReader.Locs");
         }
-        if (GetGame() == EGame::GAME_ArenaBreakoutInfinite)
+        if (GetGame() == EGame::GAME_ArenaBreakoutInfinite || GetGame() == EGame::GAME_ArenaBreakoutMobile || GetGame() == EGame::GAME_MonsterHunterOutlanders)
             SkipBytes(NumLocs);
         if (GetGame() == EGame::GAME_RocoKingdomWorld)
             SkipBytes(static_cast<int64>(NumLocs) * 5);

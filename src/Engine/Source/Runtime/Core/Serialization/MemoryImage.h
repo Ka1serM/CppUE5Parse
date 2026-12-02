@@ -174,6 +174,32 @@ public:
         }
     }
 
+    //! Dead Island 2 freezes arrays as one pointer to a 16-bit element count followed by the elements, each padded to 4 bytes.
+    template <class T, class FReadElement>
+    void ReadCountedArray(TArray<T>& Out, bool bAlignDataStart, FReadElement&& ReadElement) {
+        Out.Empty();
+        Align(alignof(uint64));
+        uint32 FieldOffset = Offset;
+        std::optional<FMemoryImageReader> Data = FollowPointer(FieldOffset, Read<uint64>());
+        if (!Data)
+            return;
+        int32 Num = Data->Read<uint16>();
+        Out.AddDefaulted(Num);
+        if (bAlignDataStart)
+            Data->Align(8u);
+        for (int32 Index = 0; Index < Num && !IsError(); Index++) {
+            ReadElement(*Data, Out[Index]);
+            Data->Align(4u);
+        }
+    }
+    template <class T>
+    void ReadCountedArray(TArray<T>& Out, bool bAlignDataStart) {
+        if constexpr (requires { T::FrozenAlignment; })
+            ReadCountedArray(Out, bAlignDataStart, [](FMemoryImageReader& Element, T& Value) { Unfreeze(Element, Value); });
+        else
+            ReadCountedArray(Out, bAlignDataStart, [](FMemoryImageReader& Element, T& Value) { Value = Element.Read<T>(); });
+    }
+
     void SetError(const char* Where) {
         if (*FailedCheck == nullptr)
             *FailedCheck = Where;

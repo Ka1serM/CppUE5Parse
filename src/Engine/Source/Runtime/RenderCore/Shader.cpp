@@ -12,7 +12,25 @@ static_assert(sizeof(FShaderParameterBindings::FParameter) == 8 && sizeof(FShade
               && sizeof(FShaderParameterBindings::FBindlessResourceParameter) == 6 && sizeof(FShaderParameterBindings::FParameterStructReference) == 4);
 static_assert(sizeof(FShaderResourceParameterInfo) == 4 && sizeof(FShaderLooseParameterInfo) == 4 && sizeof(FShaderParameterInfo) == 4);
 
+namespace {
+
+void UnfreezeDeadIsland2(FMemoryImageReader& Reader, FShaderParameterBindings& Value) {
+    Reader.ReadCountedArray(Value.Parameters, true);
+    //! Textures, SRVs, UAVs, samplers and their graph variants keep the seven UE 4.25 arrays, skipped by their pointers.
+    for (int32 Index = 0; Index < 7; Index++)
+        Reader.Read<uint64>();
+    Reader.ReadCountedArray(Value.ParameterReferences, false);
+    Value.StructureLayoutHash = Reader.Read<uint32>();
+    Value.RootParameterBufferIndex = Reader.Read<uint16>();
+}
+
+}
+
 void Unfreeze(FMemoryImageReader& Reader, FShaderParameterBindings& Value) {
+    if (Reader.GetGame() == EGame::GAME_DeadIsland2) {
+        UnfreezeDeadIsland2(Reader, Value);
+        return;
+    }
     Reader.ReadArray(Value.Parameters);
     if (Reader.GetGame() < EGame::GAME_UE4_26) {
         //! UE 4.25 keeps textures, SRVs, UAVs, samplers and their graph variants in seven arrays of another element type.
@@ -39,6 +57,14 @@ void Unfreeze(FMemoryImageReader& Reader, FShaderLooseParameterBufferInfo& Value
 }
 
 void Unfreeze(FMemoryImageReader& Reader, FShaderParameterMapInfo& Value) {
+    //! Dead Island 2 stores no hash.
+    if (Reader.GetGame() == EGame::GAME_DeadIsland2) {
+        Reader.ReadCountedArray(Value.LegacyUniformBuffers, false);
+        Reader.ReadCountedArray(Value.LegacyTextureSamplers, false);
+        Reader.ReadCountedArray(Value.LegacySRVs, false);
+        Reader.ReadCountedArray(Value.LooseParameterBuffers, true);
+        return;
+    }
     if (Reader.GetGame() >= EGame::GAME_UE5_1) {
         Reader.ReadArray(Value.UniformBuffers);
         Reader.ReadArray(Value.TextureSamplers);
@@ -53,6 +79,8 @@ void Unfreeze(FMemoryImageReader& Reader, FShaderParameterMapInfo& Value) {
     if (Reader.GetGame() == EGame::GAME_ArenaBreakoutInfinite || Reader.GetGame() == EGame::GAME_HonorofKingsWorld)
         Reader.Skip(16);
     Reader.ReadArray(Value.LooseParameterBuffers);
+    if (Reader.GetGame() == EGame::GAME_GearsofWarEDay)
+        Reader.Skip(8);
     if (Reader.GetGame() >= EGame::GAME_UE4_26)
         Value.Hash = Reader.Read<uint64>();
     if (Reader.GetGame() == EGame::GAME_ArenaBreakoutInfinite)
@@ -62,8 +90,13 @@ void Unfreeze(FMemoryImageReader& Reader, FShaderParameterMapInfo& Value) {
 void Unfreeze(FMemoryImageReader& Reader, FShader& Value) {
     Reader.ReadStruct(Value.Bindings);
     Reader.ReadStruct(Value.ParameterMapInfo);
-    Reader.ReadArray(Value.UniformBufferParameterStructs);
-    Reader.ReadArray(Value.UniformBufferParameters);
+    if (Reader.GetGame() == EGame::GAME_DeadIsland2) {
+        Reader.ReadCountedArray(Value.UniformBufferParameterStructs, true);
+        Reader.ReadCountedArray(Value.UniformBufferParameters, false);
+    } else {
+        Reader.ReadArray(Value.UniformBufferParameterStructs);
+        Reader.ReadArray(Value.UniformBufferParameters);
+    }
     Value.Type = Reader.ReadIndexedPointer();
     Value.VFType = Reader.ReadIndexedPointer();
     Value.Target = Reader.Read<FShaderTarget>();
