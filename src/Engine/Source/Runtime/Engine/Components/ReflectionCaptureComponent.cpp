@@ -35,8 +35,10 @@ void UReflectionCaptureComponent::Serialize(FArchive& Ar) {
             Ar << EncodedHDRCapturedData;
             continue;
         }
-        if (bHasCubemapSize)
+        if (bHasCubemapSize || Ar.GetGame() == EGame::GAME_TheVanishingofEthanCarter)
             Ar << FullHDRCubemapSize;
+        if (Ar.GetGame() == EGame::GAME_TheVanishingofEthanCarter)
+            Ar.SkipBytes(4);
         Ar << FullHDRCapturedData;
     }
 }
