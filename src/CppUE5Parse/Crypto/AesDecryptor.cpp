@@ -16,6 +16,8 @@
 #include "CppUE5Parse/GameTypes/Spectre/SpectreAes.h"
 #include "CppUE5Parse/GameTypes/Splitgate2/Splitgate2Aes.h"
 #include "CppUE5Parse/GameTypes/MindsEye/MindsEyeAes.h"
+#include "CppUE5Parse/GameTypes/MisaOnline/MisaOnlineAes.h"
+#include "CppUE5Parse/GameTypes/MonsterHunterOutlanders/MonsterHunterOutlandersAes.h"
 #include "CppUE5Parse/GameTypes/UnchartedWatersOrigin/UnchartedWatersOriginAes.h"
 #include "CppUE5Parse/GameTypes/AssaultFireFuture/AssaultFireFutureAes.h"
 #include "CppUE5Parse/GameTypes/ArcRaiders/ArcRaidersAes.h"
@@ -91,6 +93,8 @@ bool hasGameDecryption(EGame game) {
     case EGame::GAME_Rennsport:
     case EGame::GAME_ArenaBreakoutInfinite:
     case EGame::GAME_eBaseballProSpirit:
+    case EGame::GAME_MonsterHunterOutlanders:
+    case EGame::GAME_MisaOnline:
         return true;
     default:
         return false;
@@ -352,6 +356,12 @@ Result<void> AesDecryptor::decryptGame(const DecryptRequest& request, std::size_
     case EGame::GAME_eBaseballProSpirit:
         if (!decryptProSpi(data, keys[keyIndex]))
             return fail(ErrorCode::InvalidData, "AesDecryptor.decrypt.proSpiDescriptor", request.offset);
+        return {};
+    case EGame::GAME_MonsterHunterOutlanders:
+        decryptMonsterHunterOutlanders(data, keys[keyIndex]);
+        return {};
+    case EGame::GAME_MisaOnline:
+        decryptMisaOnline(data, keys[keyIndex]);
         return {};
     default:
         aes();
