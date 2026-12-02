@@ -26,6 +26,7 @@ public:
 
 private:
     void SerializeInterleaved(FArchive& Ar);
+    bool SerializeGameTangents(FArchive& Ar);
 
     uint32 NumTexCoords = 0;
     uint32 NumVertices = 0;

@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <utility>
 
 #include "Engine/Source/Runtime/Engine/EngineUtils.h"
@@ -263,6 +266,123 @@ FVector2f ReadUV(FArchive& Ar, bool bFullPrecision) {
     return FVector2f(HalfToFloat(U), HalfToFloat(V));
 }
 
+namespace {
+
+//! A QTangent rotates the forward axis to the tangent and the up axis to the normal; the sign of W is the binormal sign.
+FMeshTangents DecodeQTangent(FQuat4f QTangent, float Orientation) {
+    QTangent.Normalize();
+    FMeshTangents Tangent;
+    Tangent.TangentX = FVector4f(QTangent.RotateVector(FVector3f(1, 0, 0)), 0);
+    Tangent.TangentZ = FVector4f(QTangent.RotateVector(FVector3f(0, 0, 1)), Orientation);
+    return Tangent;
+}
+
+template <typename ComponentType>
+FQuat4f ReadQTangentComponents(FArchive& Ar) {
+    ComponentType X = 0, Y = 0, Z = 0, W = 0;
+    Ar << X << Y << Z << W;
+    return FQuat4f(X, Y, Z, W);
+}
+
+//! Honor of Kings: World, Splitgate 2 and Empulse store a signed normalized QTangent and keep the binormal sign in its W.
+template <typename ComponentType>
+FMeshTangents ReadNormalizedQTangent(FArchive& Ar) {
+    constexpr float Scale = static_cast<float>(std::numeric_limits<ComponentType>::max());
+    const FQuat4f Packed = ReadQTangentComponents<ComponentType>(Ar);
+    FQuat4f QTangent(std::max(Packed.X / Scale, -1.0f), std::max(Packed.Y / Scale, -1.0f), std::max(Packed.Z / Scale, -1.0f), std::max(Packed.W / Scale, -1.0f));
+    const float Orientation = QTangent.W < 0 ? -1.0f : 1.0f;
+    QTangent.W = std::abs(QTangent.W);
+    return DecodeQTangent(QTangent, Orientation);
+}
+
+template <typename ComponentType>
+FMeshTangents ReadGangstarQTangent(FArchive& Ar) {
+    const FQuat4f QTangent = ReadQTangentComponents<ComponentType>(Ar);
+    return DecodeQTangent(QTangent, QTangent.W < 0 ? -1.0f : 1.0f);
+}
+
+//! Final Fantasy VII Rebirth packs an octahedral normal in bits 0-19, its sign in bit 30, a tangent angle in bits 20-29 and the binormal sign in bit 31.
+FMeshTangents ReadFinalFantasy7RebirthTangent(FArchive& Ar) {
+    constexpr uint32 ComponentMask = 0x3FF;
+    uint32 Packed = 0;
+    Ar << Packed;
+    const float U = static_cast<float>(Packed & ComponentMask) / ComponentMask;
+    const float V = static_cast<float>((Packed >> 10) & ComponentMask) / ComponentMask;
+    const float NormalX = U - V;
+    const float NormalY = U + V - 1.0f;
+    const float NormalZ = 1.0f - std::abs(NormalX) - std::abs(NormalY);
+    const FVector3f Normal = FVector3f(NormalX, NormalY, (Packed & (1u << 30)) != 0 ? NormalZ : -NormalZ).GetSafeNormal();
+    const float Sign = Normal.Z >= 0 ? -1.0f : 1.0f;
+    const float A = 1.0f / (Normal.Z - Sign);
+    const FVector3f BasisX(1.0f + Sign * Normal.X * Normal.X * A, Sign * Normal.X * Normal.Y * A, Sign * Normal.X);
+    const FVector3f BasisY(Normal.X * Normal.Y * A, Sign + Normal.Y * Normal.Y * A, Normal.Y);
+    const uint32 Angle = (Packed >> 20) & ComponentMask;
+    const float T = static_cast<float>(Angle & 0xFF) / 255.0f;
+    const FVector3f Direction = FVector3f((Angle & 0x100) != 0 ? T : -T, (Angle & 0x200) != 0 ? 1.0f - T : -(1.0f - T), 0).GetSafeNormal();
+    FMeshTangents Tangent;
+    Tangent.TangentX = FVector4f((BasisX * Direction.X + BasisY * Direction.Y).GetSafeNormal(), 0);
+    Tangent.TangentZ = FVector4f(Normal, (Packed & (1u << 31)) != 0 ? 1.0f : -1.0f);
+    return Tangent;
+}
+
+template <typename DecodeType>
+void ReadTangentArray(FArchive& Ar, int32 ElementSize, TArray<FMeshTangents>& OutTangents, DecodeType&& Decode) {
+    int32 Count = 0;
+    if (!ReadBulkHeader(Ar, ElementSize, Count))
+        return;
+    OutTangents.Empty(Count);
+    for (int32 i = 0; i < Count && !Ar.IsError(); i++)
+        OutTangents.Add(Decode(Ar));
+}
+
+//! Gangstar Mirage City names the precision of its tangents; precision 1 is not known.
+void ReadGangstarTangents(FArchive& Ar, TArray<FMeshTangents>& OutTangents) {
+    uint8 Unknown = 0, Precision = 0;
+    Ar << Unknown << Precision;
+    if (Precision != 0)
+        Ar.SkipBytes(4);
+    switch (Precision) {
+    case 0:
+        ReadTangentArray(Ar, 8, OutTangents, [](FArchive& InAr) { return ReadTangents(InAr, false); });
+        return;
+    case 2:
+        ReadTangentArray(Ar, 4, OutTangents, ReadGangstarQTangent<int8>);
+        return;
+    case 3:
+        ReadTangentArray(Ar, 8, OutTangents, ReadGangstarQTangent<int16>);
+        return;
+    default:
+        Ar.SetError(ErrorCode::InvalidData, "FStaticMeshVertexBuffer.GangstarTangentPrecision");
+        return;
+    }
+}
+
+}
+
+bool FStaticMeshVertexBuffer::SerializeGameTangents(FArchive& Ar) {
+    switch (Ar.GetGame()) {
+    case EGame::GAME_HonorofKingsWorld:
+    case EGame::GAME_Splitgate2:
+    case EGame::GAME_Empulse:
+        if (bUseHighPrecisionTangentBasis)
+            ReadTangentArray(Ar, 8, Tangents, ReadNormalizedQTangent<int16>);
+        else
+            ReadTangentArray(Ar, 4, Tangents, ReadNormalizedQTangent<int8>);
+        break;
+    case EGame::GAME_FinalFantasy7Rebirth:
+        ReadTangentArray(Ar, 4, Tangents, ReadFinalFantasy7RebirthTangent);
+        break;
+    case EGame::GAME_GangstarMirageCity:
+        ReadGangstarTangents(Ar, Tangents);
+        break;
+    default:
+        return false;
+    }
+    if (!Ar.IsError() && static_cast<uint32>(Tangents.Num()) != NumVertices)
+        Ar.SetError(ErrorCode::InvalidData, "FStaticMeshVertexBuffer.Tangents");
+    return true;
+}
+
 void FStaticMeshVertexBuffer::SerializeInterleaved(FArchive& Ar) {
     const int32 TangentSize = bUseHighPrecisionTangentBasis ? 16 : 8;
     const int32 Stride = TangentSize + static_cast<int32>(NumTexCoords) * (bUseFullPrecisionUVs ? 8 : 4);
@@ -301,6 +421,8 @@ void FStaticMeshVertexBuffer::Serialize(FArchive& Ar) {
         Ar << FateTriggerData;
     if (Ar.IsError() || StripFlags.IsAudioVisualDataStripped())
         return;
+    if (Game == EGame::GAME_GearsofWarEDay && NumVertices == 0)
+        return;
     if (NumTexCoords > 8) {
         Ar.SetError(ErrorCode::InvalidData, "FStaticMeshVertexBuffer.NumTexCoords");
         return;
@@ -312,14 +434,12 @@ void FStaticMeshVertexBuffer::Serialize(FArchive& Ar) {
     bool bDropNormals = false;
     if (Game == EGame::GAME_StarWarsJediFallenOrder || Game == EGame::GAME_StarWarsJediSurvivor)
         Ar << bDropNormals;
-    //! Honor of Kings: World packs its tangents in a format that is not known.
-    if (Game == EGame::GAME_HonorofKingsWorld) {
-        SkipBulkSerializedArray(Ar);
-        bDropNormals = true;
-    }
     if (bDropNormals) {
         Tangents.Empty(static_cast<int32>(NumVertices));
         Tangents.AddDefaulted(static_cast<int32>(NumVertices));
+    } else if (SerializeGameTangents(Ar)) {
+        if (Ar.IsError())
+            return;
     } else {
         const int32 TangentSize = bUseHighPrecisionTangentBasis ? 16 : 8;
         int32 TangentCount = 0;
