@@ -11,6 +11,10 @@ namespace ue5parse::runtime {
 
 namespace {
 
+void SkipArray(FArchive& Ar, int32 ElementSize) {
+    Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(ElementSize)) * ElementSize);
+}
+
 const FReferenceSkeleton& GetEmptyRefSkeleton() {
     static const FReferenceSkeleton Empty;
     return Empty;
@@ -90,6 +94,10 @@ void USkeletalMesh::Serialize(FArchive& Ar) {
     Super::Serialize(Ar);
     if (Ar.IsError())
         return;
+    if (Ar.GetGame() < EGame::GAME_UE4_0) {
+        SerializeUE3(Ar);
+        return;
+    }
     FStripDataFlags StripFlags(Ar);
     Ar << ImportedBounds << Materials << RefSkeleton;
     if (Ar.IsError())
@@ -142,6 +150,67 @@ void USkeletalMesh::Serialize(FArchive& Ar) {
     UObject* LocalBodySetup = nullptr;
     Ar << LocalBodySetup;
     BodySetup = Cast<UBodySetup>(LocalBodySetup);
+}
+
+void USkeletalMesh::SerializeUE3(FArchive& Ar) {
+    using UE3 = EUnrealEngineObjectUE3Version;
+    if (Ar.UEVer() < UE3::USE_FLOAT16_SKELETAL_MESH_UVS) {
+        Ar.SetError(ErrorCode::UnsupportedVersion, "USkeletalMesh.UE3Version");
+        return;
+    }
+    const bool bDishonored = Ar.GetGame() == EGame::GAME_Dishonored;
+    if (bDishonored && Ar.UEVer() >= UE3::ADDED_SCALES2) {
+        FName BoneName;
+        Ar << BoneName;
+        Ar.SkipBytes(Ar.UEVer() >= UE3::OPTIMIZED_ANIMSEQ ? 16 : 4);
+    }
+    TArray<UObject*> MaterialObjects;
+    Ar << ImportedBounds << MaterialObjects;
+    Materials.Empty(MaterialObjects.Num());
+    for (UObject* Object : MaterialObjects)
+        Materials[Materials.AddDefaulted()].MaterialInterface = Cast<UMaterialInterface>(Object);
+    Ar.SkipBytes(24);
+    if (bDishonored && Ar.UEVer() >= UE3::FIXCLAMP_NON_TONEMAP)
+        SkipArray(Ar, 1);
+    RefSkeleton.SerializeUE3(Ar);
+    int32 SkeletalDepth = 0;
+    Ar << SkeletalDepth;
+    if (Ar.IsError())
+        return;
+    RenderData = std::make_unique<FSkeletalMeshRenderData>();
+    RenderData->Serialize(Ar, bHasVertexColors);
+    SkipArray(Ar, 12);
+    if (Ar.ReadCount(4) > 0) {
+        Ar.SetError(ErrorCode::UnsupportedVersion, "USkeletalMesh.PerPolyBoneKDOPs");
+        return;
+    }
+    if (Ar.UEVer() >= UE3::ADDED_EXTRA_SKELMESH_VERTEX_INFLUENCE_MAPPING) {
+        TArray<FString> BoneBreakNames;
+        Ar << BoneBreakNames;
+    }
+    if (Ar.UEVer() >= UE3::ADDED_EXTRA_SKELMESH_VERTEX_INFLUENCE_CUSTOM_MAPPING)
+        SkipArray(Ar, 4);
+    if (Ar.UEVer() >= UE3::APEX_CLOTHING) {
+        const int32 ClothingAssetCount = Ar.ReadCount(4);
+        for (int32 i = 0; i < ClothingAssetCount && !Ar.IsError(); i++) {
+            bool bAssetValid = false;
+            Ar << bAssetValid;
+            if (!bAssetValid)
+                continue;
+            SkipArray(Ar, 1);
+            SkipArray(Ar, 1);
+        }
+    }
+    if (Ar.UEVer() >= UE3::DYNAMICTEXTUREINSTANCES)
+        SkipArray(Ar, 4);
+    if (Ar.UEVer() < UE3::SKELETAL_MESH_SIMPLIFICATION)
+        return;
+    bool bHasSourceData = false;
+    Ar << bHasSourceData;
+    if (!bHasSourceData)
+        return;
+    FSkeletalMeshLODRenderData SourceLOD;
+    SourceLOD.Serialize(Ar, bHasVertexColors);
 }
 
 void USkeletalMesh::PostLoad() {

@@ -232,6 +232,7 @@ public:
     const FSkeletalMeshLODInfo* GetLODInfo(int32 Index) const;
 
 private:
+    void SerializeUE3(FArchive& Ar);
     void CalculateInvRefMatrices();
     void CalculateExtendedBounds();
     void ScaleRocoKingdomWorldPositions();
