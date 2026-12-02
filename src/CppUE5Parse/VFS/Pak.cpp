@@ -1181,8 +1181,8 @@ Result<void> PakFile::decrypt(const FPakEntry& entry, std::uint64_t position, st
         if (index >= entries.ivs.size())
             return fail(ErrorCode::InvalidData, "PakFile.decrypt.iv", position);
         request.iv = entries.ivs[index];
-        request.ctrOffset = position - streamStart;
     }
+    request.ctrOffset = position - streamStart;
     request.part = EncryptedPart::PakEntry;
     request.offset = position;
     request.game = info.game;

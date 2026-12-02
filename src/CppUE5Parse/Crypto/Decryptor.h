@@ -23,7 +23,7 @@ struct DecryptRequest {
     FGuid keyGuid;
     EncryptionMethod method = EncryptionMethod::AesEcb;
     std::array<std::byte, 12> iv{};
-    //! Where the data starts in its AES-CTR stream, in bytes.
+    //! Where the data starts in its encrypted stream, in bytes; AES-CTR and Chasing Kaleido RIDER count from the stream start.
     std::uint64_t ctrOffset = 0;
     EncryptedPart part = EncryptedPart::CompressionBlock;
     std::uint64_t containerId = 0;

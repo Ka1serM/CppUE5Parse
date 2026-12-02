@@ -381,3 +381,26 @@ TEST(aesCtrStartsAtStreamOffset) {
     REQUIRE(decryptor.decrypt(request));
     CHECK(std::memcmp(part.data(), whole.data() + 5, part.size()) == 0);
 }
+
+TEST(chasingKaleidoRiderChaCha12StartsAtStreamOffset) {
+    KeyRing ring;
+    AesKey key{};
+    for (std::size_t i = 0; i < key.size(); i++)
+        key[i] = static_cast<std::byte>(i * 13 + 1);
+    ring.add(FGuid{}, key);
+    AesDecryptor decryptor(ring);
+    std::array<std::byte, 96> data{};
+    for (std::size_t i = 0; i < data.size(); i++)
+        data[i] = static_cast<std::byte>(i * 7 + 3);
+    DecryptRequest request;
+    request.data = data;
+    request.part = EncryptedPart::PakEntry;
+    request.game = EGame::GAME_ChasingKaleidoRIDER;
+    request.offset = 0x1234 + 40;
+    request.ctrOffset = 40;
+    REQUIRE(decryptor.decrypt(request));
+    //! The 12-round ChaCha keystream with the stream start 0x1234 as the nonce, from bytes 40 to 136.
+    CHECK(toHex(data)
+          == "CBFE248083C0CADDA7B7AB457CF7715C15B317C296732729B25BF6110964D8E3C524756E65DE32B400A2E53AFCCEC61E77BEC4F3DC359B11FFC994F1E9C3D43F8765D0"
+             "C46AA4D5108F75F6A82B6BB96DD6942A92BE7F856EF574743FF2214E78");
+}

@@ -15,6 +15,7 @@
 #include "CppUE5Parse/GameTypes/TonyHawkProSkater12/TonyHawkProSkater12Aes.h"
 #include "CppUE5Parse/GameTypes/Spectre/SpectreAes.h"
 #include "CppUE5Parse/GameTypes/Splitgate2/Splitgate2Aes.h"
+#include "CppUE5Parse/GameTypes/ChasingKaleidoRIDER/CKREncryption.h"
 #include "CppUE5Parse/GameTypes/GangstarMirageCity/GangstarMirageCityAes.h"
 #include "CppUE5Parse/GameTypes/MindsEye/MindsEyeAes.h"
 #include "CppUE5Parse/GameTypes/MisaOnline/MisaOnlineAes.h"
@@ -97,6 +98,7 @@ bool hasGameDecryption(EGame game) {
     case EGame::GAME_MonsterHunterOutlanders:
     case EGame::GAME_MisaOnline:
     case EGame::GAME_GangstarMirageCity:
+    case EGame::GAME_ChasingKaleidoRIDER:
         return true;
     default:
         return false;
@@ -364,6 +366,9 @@ Result<void> AesDecryptor::decryptGame(const DecryptRequest& request, std::size_
         return {};
     case EGame::GAME_MisaOnline:
         decryptMisaOnline(data, keys[keyIndex]);
+        return {};
+    case EGame::GAME_ChasingKaleidoRIDER:
+        decryptChasingKaleidoRider(data, keys[keyIndex], request.offset - request.ctrOffset, request.ctrOffset);
         return {};
     case EGame::GAME_GangstarMirageCity:
         aes();
