@@ -1040,7 +1040,7 @@ FArchive& operator<<(FArchive& Ar, FStaticMaterial& Material) {
         Ar << Overlay;
         Material.OverlayMaterialInterface = Cast<UMaterialInterface>(Overlay);
     }
-    if (Ar.GetGame() == EGame::GAME_FragPunk || Ar.GetGame() == EGame::GAME_WorldofJadeDynasty)
+    if (Ar.GetGame() == EGame::GAME_FragPunk || Ar.GetGame() == EGame::GAME_WorldofJadeDynasty || Ar.GetGame() == EGame::GAME_SleeplessWilds)
         Ar.SkipBytes(4);
     return Ar;
 }
