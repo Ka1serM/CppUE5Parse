@@ -19,6 +19,8 @@
 #include "CppUE5Parse/GameTypes/SleeplessWilds/SleeplessWildsOodle.h"
 #include "CppUE5Parse/GameTypes/Snowbreak/SnowbreakLua.h"
 #include "CppUE5Parse/GameTypes/Strinova/StrinovaLua.h"
+#include "CppUE5Parse/GameTypes/Tencent/TencentRsa.h"
+#include "CppUE5Parse/GameTypes/ValorantSource/ValorantSourceCrypto.h"
 #include "CppUE5Parse/VFS/BlockReader.h"
 
 namespace ue5parse {
@@ -112,6 +114,7 @@ constexpr std::size_t overhitFooterSizes[] = {sizeOverhit};
 constexpr std::size_t back4BloodFooterSizes[] = {size9};
 constexpr std::size_t gangstarFooterSizes[] = {size8a};
 constexpr std::size_t rocoKingdomWorldFooterSizes[] = {size9, size8a};
+constexpr std::size_t valorantSourceFooterSizes[] = {valorantSourceFooterSize};
 
 std::span<const std::size_t> getGameFooterSizes(EGame game) {
     switch (game) {
@@ -153,6 +156,8 @@ std::span<const std::size_t> getGameFooterSizes(EGame game) {
         return gangstarFooterSizes;
     case EGame::GAME_RocoKingdomWorld:
         return rocoKingdomWorldFooterSizes;
+    case EGame::GAME_ValorantSource:
+        return valorantSourceFooterSizes;
     case EGame::GAME_KartRiderDrift:
         return kartRiderDriftFooterSizes;
     case EGame::GAME_DuneAwakening:
@@ -170,6 +175,7 @@ std::size_t getGameFooterMethodCount(std::size_t size) {
     case sizeDeadByDaylight:
     case sizeRennsport:
     case sizeArkSurvivalAscended:
+    case valorantSourceFooterSize:
         return 5;
     case size8v1:
         return 1;
@@ -198,6 +204,12 @@ constexpr std::uint32_t magicAssaultFireFuture = 0x4F6FAE86;
 constexpr std::uint32_t magicDuneAwakening = 0xA590ED1E;
 constexpr std::uint32_t magicBack4Blood = 0x18772;
 constexpr std::uint32_t magicSilverPalace = 0x12E15A6F;
+constexpr std::uint32_t magicValorantSource = 0x167C2AB4;
+//! VALORANT: Source writes its method names at a fixed position after fields of variable length.
+constexpr std::size_t valorantSourceMethodNamesOffset = 126;
+constexpr std::size_t valorantSourceDirectorySizeOffset = 0x3C;
+constexpr std::size_t valorantSourceDirectoryOffsetOffset = 0x4D;
+constexpr std::size_t valorantSourceMountPointOffset = 0x5C;
 constexpr std::uint32_t magicArcheAgeChronicles = 0x5835F00D;
 
 //! The magic a game writes in place of the engine one, or the engine magic.
@@ -324,6 +336,31 @@ std::optional<FPakInfo> readGameFooter(std::span<const std::byte> footer, EGame 
         fields.indexOffset = static_cast<std::int64_t>(reader.read<std::uint64_t>() ^ 0xA6D17AB4D4783A41);
         fields.pubgMobileMethods = true;
         break;
+    case EGame::GAME_ValorantSource: {
+        if (reader.read<std::uint32_t>() != magicValorantSource)
+            return std::nullopt;
+        fields.version = reader.read<std::int32_t>();
+        info.encryptionKeyGuid = reader.read<FGuid>();
+        reader.skip(1);
+        info.encryptedIndex = reader.read<std::uint8_t>() != 0;
+        std::int64_t rsaOffset = reader.read<std::int64_t>();
+        reader.skip(info.encryptionKeyGuid.a % 5 + 1 + 8);
+        std::uint64_t maskedA = reader.read<std::uint64_t>();
+        reader.skip(info.encryptionKeyGuid.b % 5 + 1);
+        std::int64_t rsaSize = reader.read<std::int64_t>();
+        reader.skip(8 + info.encryptionKeyGuid.c % 5 + 1 + 8);
+        std::uint64_t maskedB = reader.read<std::uint64_t>();
+        reader.skip(20);
+        if (reader.hasFailed() || reader.getPosition() > valorantSourceMethodNamesOffset)
+            return std::nullopt;
+        reader.seek(valorantSourceMethodNamesOffset);
+        std::memcpy(info.customEncryptionData.data(), &rsaOffset, sizeof(rsaOffset));
+        std::memcpy(info.customEncryptionData.data() + sizeof(rsaOffset), &rsaSize, sizeof(rsaSize));
+        info.customEncryptionDataSize = sizeof(rsaOffset) + sizeof(rsaSize);
+        fields.indexOffset = static_cast<std::int64_t>((maskedB & valorantSourceLowNibbles) | (maskedA & ~valorantSourceLowNibbles));
+        fields.indexSize = static_cast<std::int64_t>((maskedB & valorantSourceHighNibbles) | (maskedA & ~valorantSourceHighNibbles));
+        break;
+    }
     case EGame::GAME_ArenaBreakoutInfinite:
         info.encryptionKeyGuid = reader.read<FGuid>();
         if (reader.read<std::uint32_t>() != magicArenaBreakoutInfinite)
@@ -708,6 +745,20 @@ Result<FPakInfo> parsePakInfo(std::span<const std::byte> tail, EGame game) {
     return info;
 }
 
+Result<AesKey> readValorantSourcePakKey(const FileSource& file, const FPakInfo& info) {
+    std::int64_t offset = 0;
+    std::int64_t size = 0;
+    std::memcpy(&offset, info.customEncryptionData.data(), sizeof(offset));
+    std::memcpy(&size, info.customEncryptionData.data() + sizeof(offset), sizeof(size));
+    if (size != static_cast<std::int64_t>(tencentRsaSize) || offset < 0 || static_cast<std::uint64_t>(offset) + tencentRsaSize > file.getSize())
+        return fail(ErrorCode::InvalidData, "readValorantSourcePakKey.range");
+    std::array<std::byte, tencentRsaSize> block{};
+    Result<void> read = file.read(static_cast<std::uint64_t>(offset), block);
+    if (!read)
+        return std::unexpected(read.error());
+    return deriveValorantSourcePakKey(block);
+}
+
 Result<FPakInfo> readPakInfo(const FileSource& file, EGame game, std::span<const std::byte> publicKeyPem) {
     std::uint64_t size = file.getSize();
     std::byte tail[maxGameFooterSize];
@@ -715,6 +766,7 @@ Result<FPakInfo> readPakInfo(const FileSource& file, EGame game, std::span<const
     if (isCustomGame(game))
         tailLimit = game == EGame::GAME_KartRiderDrift || game == EGame::GAME_InZOI ? sizeKartRiderDrift
                     : game == EGame::GAME_DuneAwakening                            ? sizeDuneAwakening
+                    : game == EGame::GAME_ValorantSource                           ? valorantSourceFooterSize
                                                                                    : sizeDeadByDaylight;
     std::size_t tailSize = static_cast<std::size_t>(std::min<std::uint64_t>(size, tailLimit));
     Result<void> read = file.read(size - tailSize, {tail, tailSize});
@@ -725,6 +777,8 @@ Result<FPakInfo> readPakInfo(const FileSource& file, EGame game, std::span<const
         if (!decrypted)
             return std::unexpected(decrypted.error());
     }
+    if (game == EGame::GAME_ValorantSource)
+        xorValorantSourceFooter({tail, tailSize});
     Result<FPakInfo> info = parsePakInfo({tail, tailSize}, game);
     if (!info)
         return info;
@@ -757,6 +811,13 @@ Result<FPakInfo> readPakInfo(const FileSource& file, EGame game, std::span<const
         std::ranges::copy(*key, info->customEncryptionData.begin());
         info->customEncryptionDataSize = static_cast<std::uint32_t>(key->size());
     }
+    if (game == EGame::GAME_ValorantSource) {
+        Result<AesKey> key = readValorantSourcePakKey(file, *info);
+        if (!key)
+            return std::unexpected(key.error());
+        std::ranges::copy(*key, info->customEncryptionData.begin());
+        info->customEncryptionDataSize = static_cast<std::uint32_t>(key->size());
+    }
     //! Sea of Thieves pak version 4 encrypts only the strings in its index.
     bool sizedIndex = info->encryptionMethod != EncryptionMethod::AesCtr && !hasSeaOfThievesFlagsPadding(*info);
     if (info->encryptedIndex && sizedIndex && info->indexSize % aesBlock != 0)
@@ -784,7 +845,7 @@ std::uint64_t FPakEntry::getHeaderSize(const FPakInfo& info) const {
             size += 4 + std::uint64_t(blockCount) * sizeof(FPakCompressedBlock);
         return size + 4;
     }
-    if (info.game == EGame::GAME_PUBGMobile || info.game == EGame::GAME_PUBGLite)
+    if (info.game == EGame::GAME_PUBGMobile || info.game == EGame::GAME_PUBGLite || info.game == EGame::GAME_ValorantSource)
         return 0;
     if (info.game == EGame::GAME_GameForPeace)
         return 20 + 8 + 8 + 4 + 8 + 21 + (compressionMethodIndex != 0 ? 4 + std::uint64_t(blockCount) * sizeof(FPakCompressedBlock) : 0) + 4 + 1;
@@ -817,16 +878,27 @@ Result<std::uint32_t> decodePakEntry(std::span<const std::byte> encoded, std::si
     bool wutheringWaves = info.game == EGame::GAME_WutheringWaves && info.version > EPakFileVersion::Fnv64BugFix;
     if (wutheringWaves)
         entry.customData = reader.read<std::uint8_t>();
+    if (info.game == EGame::GAME_ValorantSource)
+        reader.skip(20);
     std::uint32_t blockSize = (value & 0x3f) == 0x3f ? reader.read<std::uint32_t>() : (value & 0x3f) << 11;
 
     std::uint32_t method = getEntryMethod((value >> 23) & 0x3f, info);
     entry.compressionMethodIndex = static_cast<std::uint8_t>(method < 0xff ? method : 0xff);
-    entry.offset = (value & (1u << 31)) != 0 ? reader.read<std::uint32_t>() : reader.read<std::uint64_t>();
+    if (info.game == EGame::GAME_ValorantSource) {
+        std::uint64_t maskedA = reader.read<std::uint64_t>();
+        std::uint64_t maskedB = reader.read<std::uint64_t>();
+        std::uint64_t offsetValue = (maskedB & valorantSourceHighNibbles) | (maskedA & valorantSourceLowNibbles);
+        std::uint64_t sizeValue = (maskedB & valorantSourceLowNibbles) | (maskedA & valorantSourceHighNibbles);
+        entry.offset = (value & (1u << 31)) != 0 ? static_cast<std::uint32_t>(offsetValue >> 8) : offsetValue;
+        entry.uncompressedSize = (value & (1u << 30)) != 0 ? static_cast<std::uint32_t>(sizeValue >> 8) : sizeValue;
+    } else {
+        entry.offset = (value & (1u << 31)) != 0 ? reader.read<std::uint32_t>() : reader.read<std::uint64_t>();
+        entry.uncompressedSize = (value & (1u << 30)) != 0 ? reader.read<std::uint32_t>() : reader.read<std::uint64_t>();
+    }
     if (info.game == EGame::GAME_Snowbreak)
         entry.offset ^= 0x1F1E1D1C;
     if (info.game == EGame::GAME_QQ || info.game == EGame::GAME_DreamStar)
         entry.offset += 8;
-    entry.uncompressedSize = (value & (1u << 30)) != 0 ? reader.read<std::uint32_t>() : reader.read<std::uint64_t>();
     if (wutheringWaves)
         std::swap(entry.offset, entry.uncompressedSize);
     entry.encrypted = (value & (1u << 22)) != 0;
@@ -1135,6 +1207,32 @@ Result<PakPrimaryIndex> parseCrystalOfAtlanPrimaryIndex(std::span<const std::byt
     return primary;
 }
 
+//! VALORANT: Source writes the primary index fields at fixed offsets and keeps no entries outside the encoded ones.
+Result<PakPrimaryIndex> parseValorantSourcePrimaryIndex(std::span<const std::byte> index) {
+    ByteReader reader{index};
+    PakPrimaryIndex primary;
+    std::int32_t entryCount = reader.read<std::int32_t>();
+    reader.seek(valorantSourceDirectorySizeOffset);
+    std::int64_t directorySize = reader.read<std::int64_t>();
+    reader.seek(valorantSourceDirectoryOffsetOffset);
+    std::int64_t directoryOffset = reader.read<std::int64_t>();
+    reader.seek(valorantSourceMountPointOffset);
+    primary.mountPoint = reader.readStringBytes(primary.mountPointWide);
+    reader.skip(4);
+    primary.encodedEntries = reader.readBytes(reader.readCount(1));
+    if (reader.hasFailed())
+        return std::unexpected(reader.getError());
+    if (entryCount < 0)
+        return fail(ErrorCode::InvalidData, "parseValorantSourcePrimaryIndex.entryCount");
+    if (directoryOffset < 0 || directorySize < 0 || static_cast<std::uint64_t>(directoryOffset) >= maxOffset
+        || static_cast<std::uint64_t>(directorySize) >= maxOffset)
+        return fail(ErrorCode::InvalidData, "parseValorantSourcePrimaryIndex.directoryIndex");
+    primary.entryCount = static_cast<std::uint32_t>(entryCount);
+    primary.directoryIndexOffset = static_cast<std::uint64_t>(directoryOffset);
+    primary.directoryIndexSize = static_cast<std::uint64_t>(directorySize);
+    return primary;
+}
+
 }
 
 std::size_t getPakMountPointOffset(const FPakInfo& info) {
@@ -1144,12 +1242,16 @@ std::size_t getPakMountPointOffset(const FPakInfo& info) {
         return 8 + 4;
     if (info.game == EGame::GAME_CrystalOfAtlan)
         return 4;
+    if (info.game == EGame::GAME_ValorantSource)
+        return valorantSourceMountPointOffset;
     return 0;
 }
 
 Result<PakPrimaryIndex> parsePakPrimaryIndex(std::span<const std::byte> index, const FPakInfo& info) {
     if (info.game == EGame::GAME_CrystalOfAtlan)
         return parseCrystalOfAtlanPrimaryIndex(index);
+    if (info.game == EGame::GAME_ValorantSource)
+        return parseValorantSourcePrimaryIndex(index);
     ByteReader reader{index};
     PakPrimaryIndex primary;
     EGame game = info.game;
@@ -1244,6 +1346,11 @@ bool isPubgMobile(EGame game) {
     return game == EGame::GAME_PUBGMobile || game == EGame::GAME_PUBGLite;
 }
 
+//! These games keep the key of each pak inside the pak, so they need no user key.
+bool hasOwnPakKey(EGame game) {
+    return isPubgMobile(game) || game == EGame::GAME_ValorantSource;
+}
+
 bool hasBlockTransform(EGame game) {
     return game == EGame::GAME_DragonQuestXI;
 }
@@ -1266,6 +1373,11 @@ Result<void> PakFile::decrypt(const FPakEntry& entry, std::uint64_t position, st
                              bool chunked) const {
     if (isPubgMobile(info.game))
         return decryptPubgMobile(raw, fileName, entry.customData, entry.customKey);
+    if (info.game == EGame::GAME_ValorantSource) {
+        AesKey key{};
+        std::copy_n(info.customEncryptionData.begin(), key.size(), key.begin());
+        return decryptValorantSource(raw, key, false);
+    }
     if (decryptor == nullptr)
         return fail(ErrorCode::MissingKey, "PakFile.decryptor", position);
     DecryptRequest request;
@@ -1337,7 +1449,7 @@ public:
         const FPakCompressedBlock& stored = blocks[index];
         if (stored.end < stored.start)
             return fail(ErrorCode::InvalidData, "PakFile.read.block", stored.start);
-        if (entry.encrypted && pak.decryptor == nullptr && !isPubgMobile(pak.info.game))
+        if (entry.encrypted && pak.decryptor == nullptr && !hasOwnPakKey(pak.info.game))
             return fail(ErrorCode::MissingKey, "PakFile.decryptor", stored.start);
         StoredBlock block;
         block.file = pak.file.get();

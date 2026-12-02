@@ -18,6 +18,7 @@
 #include "CppUE5Parse/Core/Text.h"
 #include "CppUE5Parse/GameTypes/DragonSword/DragonSwordIndex.h"
 #include "CppUE5Parse/GameTypes/PUBGMobile/PUBGMobileCrypto.h"
+#include "CppUE5Parse/GameTypes/ValorantSource/ValorantSourceCrypto.h"
 
 namespace ue5parse {
 
@@ -533,12 +534,12 @@ Result<void> parsePakDirectoryIndex(std::span<const std::byte> index, const FPak
     std::int32_t magic = 0;
     if (index.size() >= sizeof(magic))
         std::memcpy(&magic, index.data(), sizeof(magic));
-    if (info.version >= EPakFileVersion::SortedDirectoryIndex && magic == flatDirectoryIndexMagic)
+    if (info.version >= EPakFileVersion::SortedDirectoryIndex && magic == flatDirectoryIndexMagic && info.game != EGame::GAME_ValorantSource)
         return parseFlatPakDirectoryIndex(index, info, primary, storage, tree, entries);
     ByteReader reader{index};
-    //! Crystal of Atlan and Dragon Sword store file names as FString in every version.
+    //! Crystal of Atlan, Dragon Sword and VALORANT: Source store file names as FString in every version.
     bool utf8Names = info.version >= EPakFileVersion::Utf8PakDirectory && info.game != EGame::GAME_CrystalOfAtlan
-                     && info.game != EGame::GAME_DragonSwordAwakening;
+                     && info.game != EGame::GAME_DragonSwordAwakening && info.game != EGame::GAME_ValorantSource;
     bool partial = needsEntryPath(info.game);
     DirectoryBuilder builder(tree, storage);
     ankerl::unordered_dense::set<std::int32_t> usedLocations;
@@ -703,6 +704,14 @@ Result<std::vector<std::byte>> readPakIndex(const FileSource& file, FPakInfo& in
         return std::unexpected(read.error());
     if (!info.encryptedIndex || isSeaOfThievesIndex(info))
         return bytes;
+    if (info.game == EGame::GAME_ValorantSource) {
+        AesKey key{};
+        std::copy_n(info.customEncryptionData.begin(), key.size(), key.begin());
+        Result<void> decrypted = decryptValorantSource(bytes, key, true);
+        if (!decrypted)
+            return std::unexpected(decrypted.error());
+        return bytes;
+    }
     if (isPubgMobileGame(info.game)) {
         PubgMobileIndexKey key{};
         std::copy_n(info.customEncryptionData.begin(), key.size(), key.begin());
@@ -990,7 +999,7 @@ Result<MountedArchive> mountPak(std::unique_ptr<FileSource>& source, MountInput&
         if (decompressors[i] == nullptr)
             return fail(ErrorCode::UnknownCompression, "readArchives.method");
     }
-    bool ownKey = isPubgMobileGame(input.game);
+    bool ownKey = isPubgMobileGame(input.game) || input.game == EGame::GAME_ValorantSource;
     if (info->encryptedIndex && !ownKey && (input.decryptor == nullptr || (!needsNoKey(input.game) && !input.decryptor->hasKey(info->encryptionKeyGuid))))
         return fail(ErrorCode::MissingKey, "readArchives.key");
 

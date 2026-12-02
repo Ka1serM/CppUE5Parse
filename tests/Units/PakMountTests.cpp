@@ -15,6 +15,7 @@
 #include "CppUE5Parse/GameTypes/NevernessToEverness/NevernessToEvernessIni.h"
 #include "CppUE5Parse/GameTypes/Snowbreak/SnowbreakLua.h"
 #include "CppUE5Parse/GameTypes/Strinova/StrinovaLua.h"
+#include "CppUE5Parse/GameTypes/ValorantSource/ValorantSourceCrypto.h"
 #include "CppUE5Parse/IO/FileSource.h"
 #include "CppUE5Parse/VFS/FileSystem.h"
 #include "Test.h"
@@ -644,4 +645,49 @@ TEST(pubgMobilePakReadsChainedXorAndShuffledBlocks) {
     REQUIRE(files.size() == 2);
     CHECK(files["Game/xor.txt"] == toBytes(xorContent));
     CHECK(files["Game/zstd.txt"] == plain);
+}
+
+namespace {
+
+//! A VALORANT: Source pak with a fake RSA block at the start, an index after it and the XORed footer.
+std::vector<std::byte> makeValorantSourcePak(std::int64_t rsaSize) {
+    constexpr std::uint64_t indexOffset = 256;
+    constexpr std::uint64_t indexSize = 32;
+    Bytes pak;
+    pak.fill(256 + indexSize, 0x5A);
+    Bytes footer;
+    footer.put<std::uint32_t>(0x167C2AB4);
+    footer.put<std::int32_t>(11);
+    footer.put<std::uint32_t>(2);
+    footer.put<std::uint32_t>(3);
+    footer.put<std::uint32_t>(4);
+    footer.put<std::uint32_t>(0);
+    footer.put<std::uint8_t>(0);
+    footer.put<std::uint8_t>(1);
+    footer.put<std::int64_t>(0);
+    footer.fill(2 % 5 + 1 + 8, 0);
+    footer.put<std::uint64_t>((indexOffset & ue5parse::valorantSourceHighNibbles) | (indexSize & ue5parse::valorantSourceLowNibbles));
+    footer.fill(3 % 5 + 1, 0);
+    footer.put<std::int64_t>(rsaSize);
+    footer.fill(8 + 4 % 5 + 1 + 8, 0);
+    footer.put<std::uint64_t>((indexOffset & ue5parse::valorantSourceLowNibbles) | (indexSize & ue5parse::valorantSourceHighNibbles));
+    footer.fill(126 - footer.data.size(), 0);
+    footer.fill(5 * 32, 0);
+    std::memcpy(footer.data.data() + 126, "Oodle", 5);
+    ue5parse::xorValorantSourceFooter(footer.data);
+    pak.append(footer.data);
+    return pak.data;
+}
+
+}
+
+TEST(valorantSourceFooterReachesPakKeyBlock) {
+    MemorySource pak("Test_P.pak", makeValorantSourcePak(256));
+    auto info = ue5parse::readPakInfo(pak, EGame::GAME_ValorantSource);
+    REQUIRE(!info);
+    CHECK(std::string_view(info.error().where).starts_with("decodeTencentOaep") || std::string_view(info.error().where) == "decryptTencentRsa");
+    MemorySource badSize("Test_P.pak", makeValorantSourcePak(255));
+    auto badInfo = ue5parse::readPakInfo(badSize, EGame::GAME_ValorantSource);
+    REQUIRE(!badInfo);
+    CHECK(std::string_view(badInfo.error().where) == "readValorantSourcePakKey.range");
 }

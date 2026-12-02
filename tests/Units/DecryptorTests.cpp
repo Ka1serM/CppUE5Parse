@@ -15,6 +15,7 @@
 #include "CppUE5Parse/Crypto/XxHash3.h"
 #include "CppUE5Parse/GameTypes/PUBGMobile/PUBGMobileCrypto.h"
 #include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
+#include "CppUE5Parse/GameTypes/ValorantSource/ValorantSourceCrypto.h"
 #include "Test.h"
 
 namespace {
@@ -30,6 +31,9 @@ using ue5parse::Result;
 using ue5parse::decryptPubgMobile;
 using ue5parse::getPubgMobileBlockOrder;
 using ue5parse::hasPubgMobileShuffledBlocks;
+using ue5parse::decryptValorantSource;
+using ue5parse::deriveValorantSourcePakKey;
+using ue5parse::xorValorantSourceFooter;
 
 using Block = std::array<std::byte, 32>;
 
@@ -604,4 +608,35 @@ TEST(pubgMobileBlockOrderMatchesCue4Parse) {
     CHECK(hasPubgMobileShuffledBlocks(18, 0));
     CHECK(hasPubgMobileShuffledBlocks(40, 0));
     CHECK(!hasPubgMobileShuffledBlocks(16, 0));
+}
+
+TEST(valorantSourceFooterKeyStreamMatchesCue4Parse) {
+    std::array<std::byte, 70> footer{};
+    xorValorantSourceFooter(footer);
+    CHECK(toHex(std::span(footer).first(64))
+          == "928CF0D11A5B85013A9F85140FBE470BB6815A17B87CA6FC7E03A9F2E5C4FC08A5FF403F0188CE46D3D7D0941A0FD50A5AA115D3ECBD0C1AC606F1A26E8A2340");
+    CHECK(toHex(std::span(footer).last(6)) == "928CF0D11A5B");
+}
+
+TEST(valorantSourceDecryptMatchesCue4Parse) {
+    AesKey key{};
+    for (std::size_t i = 0; i < key.size(); i++)
+        key[i] = static_cast<std::byte>(i * 13 + 1);
+    std::array<std::byte, 64> data{};
+    for (std::size_t i = 0; i < data.size(); i++)
+        data[i] = static_cast<std::byte>(i * 7 + 3);
+    std::array<std::byte, 64> index = data;
+    REQUIRE(decryptValorantSource(data, key, false));
+    CHECK(toHex(data) == "9247A8E9B5D3694C02B7781E63E98E08C1EAE9C1A0B5B4CD01A657C06D1E9FEEBB7A36F7D053C7C656E25AE1A68AD054D14D300551FA81A4B3265C0CD79D417C");
+    REQUIRE(decryptValorantSource(index, key, true));
+    CHECK(toHex(index) == "A8D82DFDBA6D2E47B4362209DB9528F4BFE94033457148C5A45917FF6C9651A868ADE663CA5C12CC0C434F324A37DC4E174BC1A73F70A2E421AAACDDCDC6C47D");
+    std::array<std::byte, 20> unaligned{};
+    CHECK(!decryptValorantSource(unaligned, key, false));
+}
+
+TEST(valorantSourceBadKeyBlockFails) {
+    std::array<std::byte, 256> block{};
+    block.fill(std::byte{0x5A});
+    CHECK(!deriveValorantSourcePakKey(block));
+    CHECK(!deriveValorantSourcePakKey(std::span(block).first(128)));
 }

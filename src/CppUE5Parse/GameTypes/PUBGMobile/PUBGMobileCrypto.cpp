@@ -7,17 +7,16 @@
 #include <string>
 
 #include <mbedtls/aes.h>
-#include <mbedtls/bignum.h>
-#include <mbedtls/sha1.h>
 
 #include "CppUE5Parse/Crypto/Sm4.h"
+#include "CppUE5Parse/GameTypes/Tencent/TencentRsa.h"
 
 namespace ue5parse {
 
 namespace {
 
-constexpr std::size_t sha1Size = 20;
-constexpr std::size_t rsaSize = 256;
+constexpr std::size_t sha1Size = tencentSha1Size;
+constexpr std::size_t rsaSize = tencentRsaSize;
 
 constexpr std::array<std::uint8_t, rsaSize> globalModulus = {
     0xCB, 0xE8, 0xB9, 0xF2, 0x50, 0x40, 0x50, 0xEF, 0x98, 0x31, 0xB7, 0x19, 0xE9, 0xA6, 0x24, 0x9A,
@@ -163,65 +162,8 @@ constexpr DynamicKeySalt dynamicKeySalts[] = {
 
 constexpr std::array<std::uint8_t, 4> chainedXorKey = {0xE5, 0x5B, 0x4E, 0xD1};
 
-std::array<std::byte, sha1Size> hashSha1(std::span<const std::byte> input) {
-    std::array<std::byte, sha1Size> hash{};
-    mbedtls_sha1(reinterpret_cast<const unsigned char*>(input.data()), input.size(), reinterpret_cast<unsigned char*>(hash.data()));
-    return hash;
-}
-
 std::array<std::byte, sha1Size> hashSha1(std::string_view text) {
-    return hashSha1(std::as_bytes(std::span(text)));
-}
-
-void xorRepeatedHash(std::span<const std::byte> source, std::span<std::byte> target) {
-    std::array<std::byte, sha1Size> hash = hashSha1(source);
-    for (std::size_t i = 0; i < target.size(); i++)
-        target[i] ^= hash[i % sha1Size];
-}
-
-//! Tencent writes the OAEP block in little-endian order, so the zero byte is the lowest byte of the number.
-Result<std::vector<std::byte>> decodeOaep(std::span<std::byte> encoded) {
-    if (encoded.size() < sha1Size * 2 + 2 || encoded[0] != std::byte{0})
-        return fail(ErrorCode::BadAesKey, "decodePubgMobileOaep.block");
-    std::span<std::byte> seed = encoded.subspan(1, sha1Size);
-    std::span<std::byte> database = encoded.subspan(1 + sha1Size);
-    xorRepeatedHash(database, seed);
-    xorRepeatedHash(seed, database);
-    std::array<std::byte, sha1Size> zeroLabel{};
-    std::array<std::byte, sha1Size> labelHash = hashSha1(zeroLabel);
-    if (!std::ranges::equal(database.first(sha1Size), labelHash))
-        return fail(ErrorCode::BadAesKey, "decodePubgMobileOaep.label");
-    std::span<std::byte> padding = database.subspan(sha1Size);
-    auto marker = std::ranges::find(padding, std::byte{1});
-    if (marker == padding.end())
-        return fail(ErrorCode::BadAesKey, "decodePubgMobileOaep.padding");
-    return std::vector<std::byte>(marker + 1, padding.end());
-}
-
-Result<std::vector<std::byte>> decryptRsaOaep(std::span<const std::byte> encrypted, std::span<const std::uint8_t, rsaSize> modulus) {
-    mbedtls_mpi value;
-    mbedtls_mpi exponent;
-    mbedtls_mpi mod;
-    mbedtls_mpi result;
-    mbedtls_mpi_init(&value);
-    mbedtls_mpi_init(&exponent);
-    mbedtls_mpi_init(&mod);
-    mbedtls_mpi_init(&result);
-    std::vector<std::byte> encoded;
-    bool valid = mbedtls_mpi_read_binary_le(&value, reinterpret_cast<const unsigned char*>(encrypted.data()), encrypted.size()) == 0
-                 && mbedtls_mpi_read_binary_le(&mod, modulus.data(), modulus.size()) == 0 && mbedtls_mpi_lset(&exponent, 65537) == 0
-                 && mbedtls_mpi_exp_mod(&result, &value, &exponent, &mod, nullptr) == 0;
-    if (valid) {
-        encoded.resize((mbedtls_mpi_size(&result) + 3) & ~std::size_t{3});
-        valid = mbedtls_mpi_write_binary_le(&result, reinterpret_cast<unsigned char*>(encoded.data()), encoded.size()) == 0;
-    }
-    mbedtls_mpi_free(&value);
-    mbedtls_mpi_free(&exponent);
-    mbedtls_mpi_free(&mod);
-    mbedtls_mpi_free(&result);
-    if (!valid)
-        return fail(ErrorCode::BadAesKey, "decryptPubgMobileRsa");
-    return decodeOaep(encoded);
+    return hashTencentSha1(std::as_bytes(std::span(text)));
 }
 
 //! The lower-case file name without its directory and extension.
@@ -260,10 +202,10 @@ Result<PubgMobileIndexKey> derivePubgMobileIndexKey(std::span<const std::byte> k
     if (keyBlocks.size() < rsaSize * 2)
         return fail(ErrorCode::InvalidData, "derivePubgMobileIndexKey.size");
     std::span<const std::uint8_t, rsaSize> modulus = lite ? liteModulus : globalModulus;
-    Result<std::vector<std::byte>> key = decryptRsaOaep(keyBlocks.first(rsaSize), modulus);
+    Result<std::vector<std::byte>> key = decryptTencentRsaOaep(keyBlocks.first(rsaSize), modulus);
     if (!key)
         return std::unexpected(key.error());
-    Result<std::vector<std::byte>> iv = decryptRsaOaep(keyBlocks.subspan(rsaSize, rsaSize), modulus);
+    Result<std::vector<std::byte>> iv = decryptTencentRsaOaep(keyBlocks.subspan(rsaSize, rsaSize), modulus);
     if (!iv)
         return std::unexpected(iv.error());
     if (key->size() != 32 || iv->size() < 16)
