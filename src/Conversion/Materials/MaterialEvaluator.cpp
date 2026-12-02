@@ -63,8 +63,14 @@ public:
             return graph.frame();
         if (name == "View_DeltaTime")
             return graph.constant(1.0f / 60.0f);
+        //! UE sets the mask only while it renders a reflection capture.
+        if (name == "View_RenderingReflectionCaptureMask")
+            return graph.constant(0.0f);
         if (name == "View_Random")
             return graph.unary(ExprOp::Floor, graph.mul(graph.unary(ExprOp::Random, graph.frame()), graph.constant(32768.0f)));
+        //! Only instanced skinned mesh proxies override GetAnimationMinScreenSize; every other primitive has -1.
+        if (name == "Primitive_AnimationMinScreenSize")
+            return graph.constant(-1.0f);
         if (name == "Primitive_CustomPrimitiveData" && word < 36)
             return graph.geometry(static_cast<GeometryAttribute>(static_cast<uint32_t>(GeometryAttribute::CustomData0) + word / 4), word % 4);
         if (factory == VertexFactory::ParticleSprite && name == "SpriteVF_SubImageSize" && word < 4)
@@ -81,6 +87,9 @@ public:
             return graph.constant(0.0f);
         if ((name == "View_RelativePreViewTranslation" || name == "View_PreViewTranslation" || name == "View_PreViewTranslationHigh") && word < 3)
             return graph.negate(translatedOrigin(word));
+        //! UE 5.4 adds the tile offset pre view translation, made of -ViewTilePosition and this offset. The view tile is zero, and the view does not move.
+        if ((name == "View_RelativePreViewTranslationTO" || name == "View_RelativePrevPreViewTranslationTO") && word < 3)
+            return graph.negate(translatedOrigin(word));
         //! UE 5.4 splits the pre view translation into a high and a low part, and the high part holds all of it.
         if (name == "View_PreViewTranslationLow")
             return graph.constant(0.0f);
@@ -91,6 +100,11 @@ public:
             return localToWorld(word / 4)[word % 4];
         if ((name == "Primitive_WorldToLocal" || name == "Primitive_RelativeWorldToLocal") && word < 16)
             return worldToLocal(word / 4)[word % 4];
+        //! The GPUScene primitive record stores each transform as the three float4 rows that GetPrimitiveData transposes, so row r holds column r of the UE matrix.
+        if (name == "Primitive_LocalToWorld_Transposed" && word < 12)
+            return localToWorld(word % 4)[word / 4];
+        if (name == "Primitive_WorldToLocal_Transposed" && word < 12)
+            return worldToLocal(word % 4)[word / 4];
         //! Primitive_LocalToRelativeWorld holds the whole origin, so the large world position parts of the primitive are zero.
         if (name == "Primitive_TilePosition" || name == "Primitive_PositionHigh")
             return graph.constant(0.0f);
