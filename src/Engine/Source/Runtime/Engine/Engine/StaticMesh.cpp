@@ -525,7 +525,7 @@ void FStaticMeshLODResources::Serialize(FArchive& Ar) {
         Ar.SkipBytes(8 + 4 * 4 + 2 * 4 + 2 * 4 + 5 * 2 * 4);
         if (HasTessellation(Ar))
             Ar.SkipBytes(2 * 4);
-        Ar.SkipBytes(Game >= EGame::GAME_UE5_6 ? RayTracingRawDataHeaderSize : GetStreamedGameDataSize(Game));
+        Ar.SkipBytes((Game >= EGame::GAME_UE5_6 ? RayTracingRawDataHeaderSize : 0) + GetStreamedGameDataSize(Game));
     }
     Ar.SkipBytes(12);
     if (Game == EGame::GAME_StarWarsJediSurvivor || Game == EGame::GAME_TheFinals || Game == EGame::GAME_ArcRaiders)
@@ -542,17 +542,17 @@ void FStaticMeshRenderData::SerializeDistanceFields(FArchive& Ar) {
         if (Ar.GetGame() >= EGame::GAME_UE4_21 && StripFlags.IsClassDataStripped(1))
             return;
     }
+    const EGame Game = Ar.GetGame();
+    const bool bDistanceField5 = Game >= EGame::GAME_UE5_0 || Game == EGame::GAME_TerminullBrigade || Game == EGame::GAME_WutheringWaves;
+    const bool bEmbark = Game == EGame::GAME_TheFinals || Game == EGame::GAME_ArcRaiders;
     for (int32 i = 0; i < LODResources.Num() && !Ar.IsError(); i++) {
         bool bValid = false;
         Ar << bValid;
-        if (!bValid)
-            continue;
-        const EGame Game = Ar.GetGame();
-        if (Game >= EGame::GAME_UE5_0 || Game == EGame::GAME_TerminullBrigade || Game == EGame::GAME_WutheringWaves)
+        if (bValid && bDistanceField5)
             SkipDistanceField5(Ar);
-        else
+        else if (bValid)
             SkipDistanceField4(Ar);
-        if (Game != EGame::GAME_TheFinals && Game != EGame::GAME_ArcRaiders)
+        if (!bEmbark)
             continue;
         const int32 Count = Ar.ReadCount(1);
         for (int32 Index = 0; Index < Count && !Ar.IsError(); Index++)
