@@ -50,6 +50,22 @@ bool HasTessellation(const FArchive& Ar) {
     return !Ar.CustomVerAtLeast(FUE5ReleaseStreamObjectVersion::GUID, FUE5ReleaseStreamObjectVersion::RemovingTessellation, EGame::GAME_UE5_0);
 }
 
+//! Intermediate 4.25 and 4.26 engine builds already store the 4.27 ray tracing data.
+bool HasRayTracingData(EGame Game) {
+    switch (Game) {
+    case EGame::GAME_UE4_25_Plus:
+    case EGame::GAME_UE4_26_Plus:
+    case EGame::GAME_HellLetLoose:
+    case EGame::GAME_DarkPicturesAnthologyManofMedan:
+    case EGame::GAME_DarkPicturesAnthologyTheDevilinMe:
+    case EGame::GAME_DarkPicturesAnthologyLittleHope:
+    case EGame::GAME_Back4Blood:
+        return true;
+    default:
+        return Game >= EGame::GAME_UE4_27;
+    }
+}
+
 //! UE 5.6 stores an offline header before the ray tracing geometry data.
 bool HasRayTracingDataHeader(const FArchive& Ar) {
     return Ar.GetGame() >= EGame::GAME_UE5_6;
@@ -595,7 +611,7 @@ void FSkeletalMeshLODRenderData::SerializeStreamedData(FArchive& Ar, bool bHasVe
     if (HasRayTracingDataHeader(Ar)) {
         Ar.SkipBytes(RayTracingRawDataHeaderSize);
         SkipBulkSerializedArray(Ar);
-    } else if (Ar.GetGame() >= EGame::GAME_UE4_27 || Ar.GetGame() == EGame::GAME_UE4_25_Plus) {
+    } else if (HasRayTracingData(Game)) {
         SkipArray(Ar, 1);
     }
     if (Ar.CustomVerAtLeast(FUE5SpecialProjectStreamObjectVersion::GUID, FUE5SpecialProjectStreamObjectVersion::SerializeSkeletalMeshMorphTargetRenderData,
@@ -845,20 +861,6 @@ void FSkeletalMeshLODRenderData::Serialize(FArchive& Ar, bool bHasVertexColors, 
         return;
     }
     SerializeCooked(Ar, bHasVertexColors);
-    switch (Ar.GetGame()) {
-    case EGame::GAME_UE4_26_Plus:
-    case EGame::GAME_HellLetLoose:
-    case EGame::GAME_DarkPicturesAnthologyManofMedan:
-    case EGame::GAME_DarkPicturesAnthologyTheDevilinMe:
-        Ar.SkipBytes(4);
-        return;
-    case EGame::GAME_DarkPicturesAnthologyLittleHope:
-        if (!bIsLODOptional)
-            Ar.SkipBytes(4);
-        return;
-    default:
-        return;
-    }
 }
 
 void FSkeletalMeshLODRenderData::SerializeCooked(FArchive& Ar, bool bHasVertexColors) {
