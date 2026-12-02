@@ -37,6 +37,8 @@ FArchive& operator<<(FArchive& Ar, TVolumeLightingSample<2>& Sample) {
         Ar << Sample.DirectionalLightShadowing;
     if (Ar.GetGame() == EGame::GAME_RocoKingdomWorld)
         Ar.SkipBytes(116);
+    if (Ar.GetGame() == EGame::GAME_DeadIsland2)
+        Ar.SkipBytes(8);
     return Ar;
 }
 
@@ -44,6 +46,8 @@ FArchive& operator<<(FArchive& Ar, TVolumeLightingSample<3>& Sample) {
     Ar << Sample.Position << Sample.Radius << Sample.Lighting << Sample.PackedSkyBentNormal << Sample.DirectionalLightShadowing;
     if (Ar.GetGame() == EGame::GAME_RocoKingdomWorld)
         Ar.SkipBytes(116);
+    if (Ar.GetGame() == EGame::GAME_DeadIsland2)
+        Ar.SkipBytes(8);
     return Ar;
 }
 
@@ -57,6 +61,8 @@ FArchive& operator<<(FArchive& Ar, FPrecomputedLightVolumeData& Volume) {
     if (Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::IndirectLightingCache3BandSupport, EGame::GAME_UE4_12))
         Ar << NumSHSamples;
     LoadVolumeLightSamples(Ar, NumSHSamples, Volume.HighQualitySamples);
+    if (Ar.GetGame() == EGame::GAME_DeadIsland2)
+        Ar.SkipBytes(4);
     if (Ar.UEVer() >= EUnrealEngineObjectUE4Version::VOLUME_SAMPLE_LOW_QUALITY_SUPPORT)
         LoadVolumeLightSamples(Ar, NumSHSamples, Volume.LowQualitySamples);
     if (Ar.GetGame() == EGame::GAME_RocoKingdomWorld) {

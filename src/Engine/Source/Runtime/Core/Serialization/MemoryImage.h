@@ -154,6 +154,30 @@ public:
             Data->ReadBytes(Out.GetData(), static_cast<uint32>(sizeof(T)) * static_cast<uint32>(Num));
         }
     }
+    //! Dead Island 2 stores some frozen arrays as a pointer to a 16-bit count followed by elements aligned to 4 bytes.
+    template <class T>
+    void ReadCompactArray(TArray<T>& Out, bool bAlignDataStart = false) {
+        Align(8u);
+        const uint32 FieldOffset = Offset;
+        const uint64 Packed = Read<uint64>();
+        Out.Empty();
+        if (IsError() || Packed == 0u)
+            return;
+        std::optional<FMemoryImageReader> Data = FollowPointer(FieldOffset, Packed);
+        if (!Data)
+            return;
+        const uint16 Num = Data->Read<uint16>();
+        if (bAlignDataStart)
+            Data->Align(8u);
+        Out.AddDefaulted(Num);
+        for (int32 Index = 0; Index < Num && !IsError(); Index++) {
+            if constexpr (requires { T::FrozenAlignment; })
+                Unfreeze(*Data, Out[Index]);
+            else
+                Out[Index] = Data->Read<T>();
+            Data->Align(4u);
+        }
+    }
     void SkipArray() {
         int32 Num = 0;
         ReadArrayHeader(Num, 1u);

@@ -1,13 +1,39 @@
 #include "Engine/Source/Runtime/Engine/PrecomputedVolumetricLightmap.h"
 
 #include "Engine/Source/Runtime/Core/UObject/DevObjectVersion.h"
+#include "Engine/Source/Runtime/CoreUObject/Serialization/BulkData.h"
 #include "Engine/Source/Runtime/Engine/Engine/Texture.h"
 
 namespace ue5parse::runtime {
 
+namespace {
+
+//! Dead Island 2 keeps the volumetric lightmap layers in bulk data.
+void ReadBulkLayerData(FArchive& Ar, TArray<uint8>& Data) {
+    FByteBulkData BulkData;
+    BulkData.Serialize(Ar);
+    Data.Empty();
+    if (Ar.IsError() || BulkData.GetElementCount() <= 0)
+        return;
+    Result<std::vector<std::byte>> Bytes = BulkData.Read();
+    if (!Bytes) {
+        Ar.SetError(ErrorCode::InvalidData, "FVolumetricLightmapDataLayer.BulkData");
+        return;
+    }
+    Data.Reserve(static_cast<int32>(Bytes->size()));
+    for (std::byte Byte : *Bytes)
+        Data.Add(static_cast<uint8>(Byte));
+}
+
+}
+
 FArchive& operator<<(FArchive& Ar, FVolumetricLightmapDataLayer& Layer) {
     FString PixelFormatString;
-    Ar << Layer.Data << PixelFormatString;
+    if (Ar.GetGame() == EGame::GAME_DeadIsland2)
+        ReadBulkLayerData(Ar, Layer.Data);
+    else
+        Ar << Layer.Data;
+    Ar << PixelFormatString;
     if (Ar.IsError())
         return Ar;
     const int64 PixelFormatValue = UTexture::GetPixelFormatEnum()->GetValueByName(FName(PixelFormatString.ToUtf8()));

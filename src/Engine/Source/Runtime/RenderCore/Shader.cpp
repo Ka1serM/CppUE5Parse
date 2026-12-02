@@ -12,7 +12,35 @@ static_assert(sizeof(FShaderParameterBindings::FParameter) == 8 && sizeof(FShade
               && sizeof(FShaderParameterBindings::FBindlessResourceParameter) == 6 && sizeof(FShaderParameterBindings::FParameterStructReference) == 4);
 static_assert(sizeof(FShaderResourceParameterInfo) == 4 && sizeof(FShaderLooseParameterInfo) == 4 && sizeof(FShaderParameterInfo) == 4);
 
+namespace {
+
+//! Dead Island 2 keeps the parameter arrays of a shader in its compact array layout.
+void UnfreezeDeadIsland2(FMemoryImageReader& Reader, FShaderParameterBindings& Value) {
+    Reader.ReadCompactArray(Value.Parameters, true);
+    //! Textures, SRVs, UAVs, samplers and their graph variants keep the 4-byte UE 4.25 resource layout.
+    TArray<uint32> LegacyResources;
+    for (int32 Index = 0; Index < 7; Index++)
+        Reader.ReadCompactArray(LegacyResources);
+    Reader.ReadCompactArray(Value.ParameterReferences);
+    Value.StructureLayoutHash = Reader.Read<uint32>();
+    Value.RootParameterBufferIndex = Reader.Read<uint16>();
+    Reader.Align(4u);
+}
+
+void UnfreezeDeadIsland2(FMemoryImageReader& Reader, FShaderParameterMapInfo& Value) {
+    Reader.ReadCompactArray(Value.LegacyUniformBuffers);
+    Reader.ReadCompactArray(Value.LegacyTextureSamplers);
+    Reader.ReadCompactArray(Value.LegacySRVs);
+    Reader.ReadCompactArray(Value.LooseParameterBuffers, true);
+}
+
+}
+
 void Unfreeze(FMemoryImageReader& Reader, FShaderParameterBindings& Value) {
+    if (Reader.GetGame() == EGame::GAME_DeadIsland2) {
+        UnfreezeDeadIsland2(Reader, Value);
+        return;
+    }
     Reader.ReadArray(Value.Parameters);
     if (Reader.GetGame() < EGame::GAME_UE4_26) {
         //! UE 4.25 keeps textures, SRVs, UAVs, samplers and their graph variants in seven arrays of another element type.
@@ -39,6 +67,10 @@ void Unfreeze(FMemoryImageReader& Reader, FShaderLooseParameterBufferInfo& Value
 }
 
 void Unfreeze(FMemoryImageReader& Reader, FShaderParameterMapInfo& Value) {
+    if (Reader.GetGame() == EGame::GAME_DeadIsland2) {
+        UnfreezeDeadIsland2(Reader, Value);
+        return;
+    }
     if (Reader.GetGame() >= EGame::GAME_UE5_1) {
         Reader.ReadArray(Value.UniformBuffers);
         Reader.ReadArray(Value.TextureSamplers);
@@ -64,8 +96,13 @@ void Unfreeze(FMemoryImageReader& Reader, FShaderParameterMapInfo& Value) {
 void Unfreeze(FMemoryImageReader& Reader, FShader& Value) {
     Reader.ReadStruct(Value.Bindings);
     Reader.ReadStruct(Value.ParameterMapInfo);
-    Reader.ReadArray(Value.UniformBufferParameterStructs);
-    Reader.ReadArray(Value.UniformBufferParameters);
+    if (Reader.GetGame() == EGame::GAME_DeadIsland2) {
+        Reader.ReadCompactArray(Value.UniformBufferParameterStructs, true);
+        Reader.ReadCompactArray(Value.UniformBufferParameters);
+    } else {
+        Reader.ReadArray(Value.UniformBufferParameterStructs);
+        Reader.ReadArray(Value.UniformBufferParameters);
+    }
     Value.Type = Reader.ReadIndexedPointer();
     Value.VFType = Reader.ReadIndexedPointer();
     Value.Target = Reader.Read<FShaderTarget>();

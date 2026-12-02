@@ -89,6 +89,11 @@ void UMaterialInstance::Serialize(FArchive& Ar) {
         //! UE 4.18 and older write the static parameters of the instance before its shader maps.
         if (!Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::MaterialAttributeLayerParameters, EGame::GAME_UE4_19))
             SkipLegacyStaticParameterSet(Ar);
+        //! Dead Island 2 material instances keep only a 20-byte SHA hash instead of inline shader maps.
+        if (Ar.GetGame() == EGame::GAME_DeadIsland2) {
+            Ar.SkipBytes(20);
+            return;
+        }
         SkipInlineShaderMaps(Ar);
         return;
     }

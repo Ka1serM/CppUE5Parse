@@ -573,6 +573,16 @@ namespace {
 
 //! Buffers that games add after the inlined data of a LOD.
 void SkipInlinedGameData(FArchive& Ar) {
+    //! Dead Island 2 adds a vertex buffer after the inlined data: an unknown value, its stride, its vertex count and the bulk array.
+    if (Ar.GetGame() == EGame::GAME_DeadIsland2) {
+        Ar.SkipBytes(8);
+        int32 NumVertices = 0;
+        Ar << NumVertices;
+        if (NumVertices > 0)
+            SkipBulkSerializedArray(Ar);
+        Ar.SkipBytes(4);
+        return;
+    }
     if (Ar.GetGame() == EGame::GAME_RogueCompany) {
         Ar.SkipBytes(12);
         int32 ElementSize = 0, ElementCount = 0;
@@ -658,7 +668,33 @@ void FSkeletalMeshLODRenderData::SerializeStreamedData(FArchive& Ar, bool bHasVe
         SkipVertexAttributeBuffers(Ar);
     if (Ar.CustomVerAtLeast(FFortniteMainBranchObjectVersion::GUID, FFortniteMainBranchObjectVersion::SkeletalHalfEdgeData, EGame::GAME_UE5_4))
         SkipHalfEdgeBuffer(Ar);
+    if (Game == EGame::GAME_DeadIsland2)
+        ConvertDeadIsland2Indices(Ar);
     bHasBuffers = !Ar.IsError();
+}
+
+//! Dead Island 2 stores some section indices relative to the first vertex of the section.
+void FSkeletalMeshLODRenderData::ConvertDeadIsland2Indices(FArchive& Ar) {
+    TArray<uint32>& Indices = MultiSizeIndexContainer.GetIndices();
+    for (const FSkelMeshRenderSection& Section : RenderSections) {
+        const int64 Count = static_cast<int64>(Section.NumTriangles) * 3;
+        if (Count == 0)
+            continue;
+        if (static_cast<int64>(Section.BaseIndex) + Count > Indices.Num()) {
+            Ar.SetError(ErrorCode::InvalidData, "FSkeletalMeshLODRenderData.DeadIsland2Indices");
+            return;
+        }
+        uint32* const First = Indices.GetData() + Section.BaseIndex;
+        const auto [Min, Max] = std::minmax_element(First, First + Count);
+        if (*Min >= Section.BaseVertexIndex && static_cast<uint64>(*Max) < static_cast<uint64>(Section.BaseVertexIndex) + Section.NumVertices)
+            continue;
+        if (*Max >= Section.NumVertices) {
+            Ar.SetError(ErrorCode::InvalidData, "FSkeletalMeshLODRenderData.DeadIsland2Indices");
+            return;
+        }
+        for (uint32* Index = First; Index != First + Count; Index++)
+            *Index += Section.BaseVertexIndex;
+    }
 }
 
 void FSkeletalMeshLODRenderData::SerializeAvailabilityInfo(FArchive& Ar, bool bAdjacencyDataStripped) {
