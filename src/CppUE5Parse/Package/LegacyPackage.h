@@ -39,10 +39,10 @@ struct LegacyPackageHeader {
 
 struct LegacyPackageFiles {
     FileEntry header;
-    std::optional<FileEntry> exports;
-    std::optional<FileEntry> bulkData;
-    std::optional<FileEntry> optionalBulkData;
-    std::optional<FileEntry> memoryMappedBulkData;
+    std::optional<FileEntry> exports = std::nullopt;
+    std::optional<FileEntry> bulkData = std::nullopt;
+    std::optional<FileEntry> optionalBulkData = std::nullopt;
+    std::optional<FileEntry> memoryMappedBulkData = std::nullopt;
 };
 
 std::optional<std::string> getLegacyPackageName(std::string_view path);
