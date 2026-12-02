@@ -202,6 +202,10 @@ std::string_view guessSetStructType(EGame game, std::string_view propertyName) {
         if (propertyName == "DialogueEntityInstances")
             return "Guid";
         break;
+    case EGame::GAME_NeedForSpeedMobile:
+        if (propertyName == "ReferencedAssetsPath" || propertyName == "ReferencedMeshMergeAssets" || propertyName == "FilterWhiteList" || propertyName == "Paths")
+            return "SoftObjectPath";
+        break;
     case EGame::GAME_DuneAwakening:
         return guessDuneAwakeningSetStruct(propertyName);
     default:
