@@ -201,7 +201,8 @@ void URigHierarchy::Load(FArchive& Ar) {
 
     const int32 ElementCount = ElementsAr.ReadCount(8);
 
-    const bool bAllocateStoragePerElement = !Version::AtLeast(ElementsAr, Version::RigHierarchyIndirectElementStorage);
+    //! Aion 2 stores the element data after the elements whatever its Control Rig version says.
+    const bool bAllocateStoragePerElement = !Version::AtLeast(ElementsAr, Version::RigHierarchyIndirectElementStorage) && Ar.GetGame() != EGame::GAME_Aion2;
     for (int32 ElementIndex = 0; ElementIndex < ElementCount && !ElementsAr.IsError(); ElementIndex++) {
         FRigElementKey Key;
         ElementsAr << Key;

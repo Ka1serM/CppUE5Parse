@@ -23,14 +23,15 @@ const bool GStringTableResolverInstalled = [] {
     return true;
 }();
 
-//! Marvel Rivals saves one more string after each source string, Lost Records: Bloom & Rage a string and a counted list of strings.
+//! Marvel Rivals, The Blood of Dawnwalker and March of Giants save one more string after each source string, Lost Records: Bloom & Rage a string and a counted list of strings.
 void SkipGameEntryData(FArchive& Ar) {
     FString Skipped;
-    if (Ar.GetGame() == EGame::GAME_MarvelRivals) {
+    const EGame Game = Ar.GetGame();
+    if (Game == EGame::GAME_MarvelRivals || Game == EGame::GAME_TheBloodofDawnwalker || Game == EGame::GAME_MarchofGiants) {
         Ar << Skipped;
         return;
     }
-    if (Ar.GetGame() != EGame::GAME_LostRecordsBloomAndRage)
+    if (Game != EGame::GAME_LostRecordsBloomAndRage)
         return;
     FString CountText;
     Ar << Skipped << CountText;
