@@ -898,8 +898,12 @@ void UStaticMesh::SkipOccluderData(FArchive& Ar) {
         return;
     }
     case EGame::GAME_CrystalOfAtlan:
+    case EGame::GAME_GangstarMirageCity:
     case EGame::GAME_RocoKingdomWorld:
         SkipBulkArrays(Ar, 3);
+        return;
+    case EGame::GAME_ValorantSource:
+        SkipBulkArrays(Ar, 2);
         return;
     case EGame::GAME_Farlight84: {
         SkipBulkArrays(Ar, 2);
@@ -931,6 +935,31 @@ void UStaticMesh::SkipOccluderData(FArchive& Ar) {
 
 namespace {
 
+//! Data that games save behind a flag after the occluder data of a static mesh.
+void SkipGameMeshData(FArchive& Ar) {
+    bool bHasData = false;
+    Ar << bHasData;
+    if (!bHasData)
+        return;
+    switch (Ar.GetGame()) {
+    case EGame::GAME_ValorantSource: {
+        const int32 Count = Ar.ReadCount(68);
+        for (int32 Index = 0; Index < Count && !Ar.IsError(); Index++) {
+            Ar.SkipBytes(64);
+            SkipArray(Ar, 16);
+        }
+        SkipArray(Ar, 12);
+        return;
+    }
+    case EGame::GAME_PUBGLite:
+        SkipBulkArrays(Ar, 2);
+        return;
+    default:
+        SkipBulkArrays(Ar, 5);
+        return;
+    }
+}
+
 //! Bytes that games add after the materials of a static mesh.
 void SkipTrailingGameData(FArchive& Ar) {
     switch (Ar.GetGame()) {
@@ -939,7 +968,14 @@ void SkipTrailingGameData(FArchive& Ar) {
         return;
     case EGame::GAME_Farlight84:
     case EGame::GAME_DuneAwakening:
+    case EGame::GAME_TheVanishingofEthanCarter:
         Ar.SkipBytes(4);
+        return;
+    case EGame::GAME_GangstarMirageCity:
+        Ar.SkipBytes(4);
+        for (int32 ElementSize : {4, 28, 4, 4, 2})
+            SkipArray(Ar, ElementSize);
+        Ar.SkipBytes(20);
         return;
     case EGame::GAME_DaysGone: {
         int32 Count = 0;
@@ -967,7 +1003,8 @@ void UStaticMesh::Serialize(FArchive& Ar) {
     UObject* BodySetupObject = nullptr;
     if (Game == EGame::GAME_WutheringWaves && GetLoadedBoolPropertyValue(Ar, this, FName("bUseStandaloneBodySetup")))
         BodySetupObject = GetLoadedObjectPropertyValue(Ar, this, FName("StandaloneBodySetup"));
-    else
+    //! Ghostwire: Tokyo saves no body setup when the mesh uses its own.
+    else if (Game != EGame::GAME_GhostwireTokyo || !GetLoadedBoolPropertyValue(Ar, this, FName("bTngUseBodySetup")))
         Ar << BodySetupObject;
     BodySetup = reinterpret_cast<UBodySetup*>(BodySetupObject);
     if (Ar.UEVer() >= V4::STATIC_MESH_STORE_NAV_COLLISION && Game != EGame::GAME_GearsOfWar4 && Game != EGame::GAME_TEKKEN7) {
@@ -1005,14 +1042,10 @@ void UStaticMesh::Serialize(FArchive& Ar) {
     //! Dream Star removed the occluder data.
     if (bCooked && Game >= EGame::GAME_UE4_20 && Game < EGame::GAME_UE5_0 && Game != EGame::GAME_DreamStar)
         SkipOccluderData(Ar);
-    if (Game == EGame::GAME_FateTrigger || Game == EGame::GAME_GhostsofTabor || Game == EGame::GAME_Aion2)
+    if (Game == EGame::GAME_FateTrigger || Game == EGame::GAME_GhostsofTabor || Game == EGame::GAME_Aion2 || Game == EGame::GAME_Bringer)
         Ar.SkipBytes(4);
-    if (Game == EGame::GAME_TheFinals || Game == EGame::GAME_ArcRaiders) {
-        bool bHasData = false;
-        Ar << bHasData;
-        if (bHasData)
-            SkipBulkArrays(Ar, 5);
-    }
+    if (Game == EGame::GAME_TheFinals || Game == EGame::GAME_ArcRaiders || Game == EGame::GAME_ValorantSource || Game == EGame::GAME_PUBGLite)
+        SkipGameMeshData(Ar);
     if (Ar.UEVer() >= V4::SPEEDTREE_STATICMESH)
         Ar << bHasSpeedTreeWind;
     if (bHasSpeedTreeWind) {
@@ -1023,7 +1056,13 @@ void UStaticMesh::Serialize(FArchive& Ar) {
         ConvertLegacyMaterials();
         return;
     }
-    if (Ar.CustomVerAtLeast(FEditorObjectVersion::GUID, FEditorObjectVersion::RefactorMeshEditorMaterials, EGame::GAME_UE4_14))
+    if (Ar.CustomVerAtLeast(FEditorObjectVersion::GUID, FEditorObjectVersion::RefactorMeshEditorMaterials, EGame::GAME_UE4_14)) {
+        if (Game == EGame::GAME_MonsterHunterOutlanders)
+            Ar.SkipBytes(4);
+        Ar << StaticMaterials;
+    }
+    //! Tamas: Shadowveil saves the static materials a second time, which replace the first.
+    if (Game == EGame::GAME_TamasShadowveil)
         Ar << StaticMaterials;
     SkipTrailingGameData(Ar);
 }

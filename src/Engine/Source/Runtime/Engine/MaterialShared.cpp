@@ -802,7 +802,7 @@ private:
             if (Index == 0 && Loc.Offset != 0u)
                 SetError(ErrorCode::InvalidData, "FMaterialResourceProxyReader.Locs");
         }
-        if (GetGame() == EGame::GAME_ArenaBreakoutInfinite)
+        if (GetGame() == EGame::GAME_ArenaBreakoutInfinite || GetGame() == EGame::GAME_MonsterHunterOutlanders)
             SkipBytes(NumLocs);
         if (GetGame() == EGame::GAME_RocoKingdomWorld)
             SkipBytes(static_cast<int64>(NumLocs) * 5);

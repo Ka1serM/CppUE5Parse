@@ -93,6 +93,9 @@ void FTexturePlatformData::SerializeCooked(FArchive& Ar, bool bSerializeMipData)
         Ar.SkipBytes(4);
     if (Game == EGame::GAME_FinalFantasy7Remake && (PackedData & 0xFFFF) == 16384)
         Ar.SkipBytes(3 * 4);
+    //! Monster Hunter Outlanders saves the texture content hash.
+    if (Game == EGame::GAME_MonsterHunterOutlanders)
+        Ar.SkipBytes(8);
     if (GetHasOptData() && (Ar.GetGame() < EGame::GAME_UE5_6 || bSerializeMipData)) {
         if (Game == EGame::GAME_MidnightSuns)
             Ar.SkipBytes(4);

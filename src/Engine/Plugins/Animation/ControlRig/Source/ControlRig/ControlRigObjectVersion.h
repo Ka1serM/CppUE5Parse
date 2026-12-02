@@ -55,7 +55,12 @@ struct FControlRigObjectVersion {
         LatestVersion = VersionPlusOne - 1
     };
 
-    static bool AtLeast(const FArchive& Ar, Type Version) { return Ar.CustomVerAtLeast(GUID, Version, Since(Version)); }
+    //! Splitgate 2 stops at RigHierarchyStoresComponents.
+    static bool AtLeast(const FArchive& Ar, Type Version) {
+        if (Ar.GetGame() == EGame::GAME_Splitgate2 && Ar.CustomVer(GUID) < 0)
+            return Version <= RigHierarchyStoresComponents;
+        return Ar.CustomVerAtLeast(GUID, Version, Since(Version));
+    }
 
     //! The highest version the archive reaches, which UE reads as the custom version of the archive.
     static Type Get(const FArchive& Ar) {

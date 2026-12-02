@@ -10,16 +10,23 @@ void FLightMap2D::Serialize(FArchive& Ar) {
         Ar.SetError(ErrorCode::UnsupportedVersion, "FLightMap2D.COMBINED_LIGHTMAP_TEXTURES");
         return;
     }
+    const EGame Game = Ar.GetGame();
+    if (Game == EGame::GAME_ValorantSource || Game == EGame::GAME_TheVanishingofEthanCarter)
+        Ar.SkipBytes(4);
     Ar << Textures[0] << Textures[1];
     if (Ar.UEVer() >= EUnrealEngineObjectUE4Version::SKY_LIGHT_COMPONENT) {
         Ar << SkyOcclusionTexture;
         if (Ar.UEVer() >= EUnrealEngineObjectUE4Version::AO_MATERIAL_MASK)
             Ar << AOMaterialMaskTexture;
     }
-    if (Ar.GetGame() == EGame::GAME_RocoKingdomWorld)
+    if (Game == EGame::GAME_RocoKingdomWorld)
         Ar.SkipBytes(72);
+    if (Game == EGame::GAME_ValorantSource)
+        Ar.SkipBytes(4);
     for (int32 CoefficientIndex = 0; CoefficientIndex < NUM_STORED_LIGHTMAP_COEF; CoefficientIndex++)
         Ar << ScaleVectors[CoefficientIndex] << AddVectors[CoefficientIndex];
+    if (Game == EGame::GAME_TamasShadowveil)
+        Ar.SkipBytes(4);
     Ar << CoordinateScale << CoordinateBias;
     if (Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::LightmapHasShadowmapData, EGame::GAME_UE4_23)) {
         for (bool& bValid : bShadowChannelValid)

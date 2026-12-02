@@ -60,8 +60,8 @@ FArchive& operator<<(FArchive& Ar, FReflectionCaptureMapBuildData& ReflectionCap
         Ar << ReflectionCaptureMapBuildData.EncodedCaptureData;
     else
         Ar << ReflectionCaptureMapBuildData.EncodedHDRCapturedData;
-    //! Valorant appends a byte array to the reflection capture data.
-    if (Ar.GetGame() == EGame::GAME_Valorant)
+    //! Valorant and Tamas: Shadowveil append a byte array to the reflection capture data.
+    if (Ar.GetGame() == EGame::GAME_Valorant || Ar.GetGame() == EGame::GAME_TamasShadowveil)
         Ar.SkipBytes(static_cast<int64>(Ar.ReadCount()));
     if (Ar.GetGame() != EGame::GAME_BlackMythWukong)
         return Ar;
@@ -92,7 +92,7 @@ void UMapBuildDataRegistry::Serialize(FArchive& Ar) {
             return;
         Ar << ReflectionCaptureBuildData;
     }
-    if (Game == EGame::GAME_ArenaBreakoutInfinite)
+    if (Game == EGame::GAME_ArenaBreakoutInfinite || Game == EGame::GAME_TamasShadowveil)
         return;
     if (Game == EGame::GAME_TheDivisionResurgence)
         Ar.SkipBytes(12);

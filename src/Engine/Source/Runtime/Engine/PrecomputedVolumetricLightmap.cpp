@@ -35,11 +35,17 @@ FArchive& operator<<(FArchive& Ar, FPrecomputedVolumetricLightmapData& Volume) {
     Ar << BrickData.SkyBentNormal << BrickData.DirectionalLightShadowing;
     const bool bHasLowQualityLayers =
         Ar.CustomVerAtLeast(FMobileObjectVersion::GUID, FMobileObjectVersion::LQVolumetricLightmapLayers, EGame::GAME_UE4_19)
-        && !Ar.CustomVerAtLeast(FUE5MainStreamObjectVersion::GUID, FUE5MainStreamObjectVersion::MobileStationaryLocalLights, EGame::GAME_UE5_1);
+        && (!Ar.CustomVerAtLeast(FUE5MainStreamObjectVersion::GUID, FUE5MainStreamObjectVersion::MobileStationaryLocalLights, EGame::GAME_UE5_1)
+            || Ar.GetGame() == EGame::GAME_TamasShadowveil);
     if (bHasLowQualityLayers) {
         FVolumetricLightmapDataLayer LQLightColor;
         FVolumetricLightmapDataLayer LQLightDirection;
         Ar << LQLightColor << LQLightDirection;
+    }
+    if (Ar.GetGame() == EGame::GAME_TamasShadowveil) {
+        FVolumetricLightmapDataLayer Unused;
+        Ar << Unused;
+        Ar.SkipBytes(4);
     }
     if (Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::VolumetricLightmapStreaming, EGame::GAME_UE4_24))
         Ar << Volume.SubLevelBrickPositions << Volume.IndirectionTextureOriginalValues;

@@ -154,6 +154,11 @@ void ULevel::Serialize(FArchive& Ar) {
         return;
     if (!Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::MapBuildDataSeparatePackage, EGame::GAME_UE4_14))
         SerializeLegacyLightVolume(Ar);
+    //! Tamas: Shadowveil stores no precomputed visibility or distance field.
+    if (Ar.GetGame() == EGame::GAME_TamasShadowveil)
+        return;
+    if (Ar.GetGame() == EGame::GAME_ValorantSource)
+        Ar.SkipBytes(28);
     //! The Outlast Trials stores no precomputed visibility.
     if (Ar.GetGame() != EGame::GAME_OutlastTrials)
         SerializePrecomputedVisibility(Ar);
