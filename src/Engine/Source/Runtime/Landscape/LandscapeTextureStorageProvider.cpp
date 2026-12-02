@@ -102,6 +102,13 @@ void FLandscapeTexture2DMipMap::Serialize(FArchive& Ar) {
     BulkData.Serialize(Ar);
 }
 
+void ULandscapeTextureMipEdgeOverrideFactory::Serialize(FArchive& Ar) {
+    Super::Serialize(Ar);
+    if (Ar.IsError())
+        return;
+    Ar << Texture;
+}
+
 void ULandscapeTextureStorageProviderFactory::Serialize(FArchive& Ar) {
     Super::Serialize(Ar);
     if (Ar.IsError())
