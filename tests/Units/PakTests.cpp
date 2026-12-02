@@ -10,6 +10,7 @@
 #include "CppUE5Parse/Crypto/Blake3.h"
 #include "CppUE5Parse/GameTypes/Century/CenturyDecrypt.h"
 #include "CppUE5Parse/GameTypes/GameForPeace/GameForPeaceIni.h"
+#include "CppUE5Parse/GameTypes/GangstarMirageCity/GangstarMirageCityAes.h"
 #include "CppUE5Parse/GameTypes/SleeplessWilds/SleeplessWildsOodle.h"
 #include "CppUE5Parse/VFS/Pak.h"
 #include "Test.h"
@@ -453,4 +454,17 @@ TEST(gameForPeacePlainIniDropsHeader) {
     std::vector<std::byte> other(10, std::byte{0x41});
     ue5parse::decryptGameForPeaceIni(other);
     CHECK(other.size() == 10);
+}
+
+TEST(gangstarMirageCityPakFooterIsXored) {
+    Writer footer;
+    writeStandardFooter(footer, FPakInfo::magic, 11, 0x9000, 0x600);
+    footer.name("Oodle");
+    footer.zeros(FPakInfo::methodNameLength * 4);
+    ue5parse::xorGangstarMirageCity(footer.bytes);
+    auto info = parsePakInfo(footer.span(), EGame::GAME_GangstarMirageCity);
+    REQUIRE(info.has_value());
+    CHECK(info->indexOffset == 0x9000);
+    CHECK(info->indexSize == 0x600);
+    CHECK(info->getMethodName(1) == "Oodle");
 }

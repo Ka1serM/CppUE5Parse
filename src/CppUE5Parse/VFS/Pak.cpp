@@ -12,6 +12,7 @@
 #include "CppUE5Parse/GameTypes/InZOI/InZOIPakInfo.h"
 #include "CppUE5Parse/GameTypes/Century/CenturyDecrypt.h"
 #include "CppUE5Parse/GameTypes/GameForPeace/GameForPeaceIni.h"
+#include "CppUE5Parse/GameTypes/GangstarMirageCity/GangstarMirageCityAes.h"
 #include "CppUE5Parse/GameTypes/NevernessToEverness/NevernessToEvernessIni.h"
 #include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
 #include "CppUE5Parse/GameTypes/SleeplessWilds/SleeplessWildsOodle.h"
@@ -108,6 +109,7 @@ constexpr std::size_t kartRiderDriftFooterSizes[] = {size8a, size8, sizeBase, si
 constexpr std::size_t duneAwakeningFooterSizes[] = {sizeDuneAwakening};
 constexpr std::size_t overhitFooterSizes[] = {sizeOverhit};
 constexpr std::size_t back4BloodFooterSizes[] = {size9};
+constexpr std::size_t gangstarFooterSizes[] = {size8a};
 
 std::span<const std::size_t> getGameFooterSizes(EGame game) {
     switch (game) {
@@ -143,6 +145,8 @@ std::span<const std::size_t> getGameFooterSizes(EGame game) {
         return overhitFooterSizes;
     case EGame::GAME_Back4Blood:
         return back4BloodFooterSizes;
+    case EGame::GAME_GangstarMirageCity:
+        return gangstarFooterSizes;
     case EGame::GAME_KartRiderDrift:
         return kartRiderDriftFooterSizes;
     case EGame::GAME_DuneAwakening:
@@ -470,6 +474,16 @@ std::optional<FPakInfo> readGameFooter(std::span<const std::byte> footer, EGame 
 }
 
 Result<FPakInfo> parseGamePakInfo(std::span<const std::byte> tail, EGame game) {
+    //! Gangstar Mirage City XORs its footer with the key that it also uses for its indexes.
+    if (game == EGame::GAME_GangstarMirageCity && tail.size() >= size8a) {
+        std::array<std::byte, size8a> footer{};
+        std::ranges::copy(tail.last(size8a), footer.begin());
+        xorGangstarMirageCity(footer);
+        std::optional<FPakInfo> info = readGameFooter(footer, game, size8a);
+        if (info)
+            return *info;
+        return fail(ErrorCode::BadMagic, "parsePakInfo.magic");
+    }
     for (std::size_t size : getGameFooterSizes(game)) {
         if (size > tail.size())
             continue;
