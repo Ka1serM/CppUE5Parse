@@ -80,6 +80,7 @@ private:
     void SerializeStreamableLODs(FArchive& Ar);
     void SerializeUndawnLODs(FArchive& Ar);
     void SerializeDeadIsland2(FArchive& Ar);
+    void SerializeDeltaForce(FArchive& Ar);
 };
 
 void SkipWeightedRandomSampler(FArchive& Ar);

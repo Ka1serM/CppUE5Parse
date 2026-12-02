@@ -82,7 +82,8 @@ void SkipDistanceField5(FArchive& Ar) {
     }
     bool bMostlyTwoSided = false;
     Ar << bMostlyTwoSided;
-    const int64 MipSize = 12 + 4 + (bFloatBounds ? 12 + 12 + 8 : 24 + 24 + 16) + 4 + 4;
+    const bool bDoubleVectors = !bFloatBounds && Ar.UEVer() >= EUnrealEngineObjectUE5Version::LARGE_WORLD_COORDINATES;
+    const int64 MipSize = 12 + 4 + (bDoubleVectors ? 24 + 24 + 16 : 12 + 12 + 8) + 4 + 4;
     Ar.SkipBytes((bTwoMips ? 2 : DistanceFieldMips) * MipSize);
     SkipArray(Ar, 1);
     if (bTwoMips)
@@ -822,10 +823,102 @@ void FStaticMeshRenderData::SerializeDeadIsland2(FArchive& Ar) {
     }
 }
 
+namespace {
+
+void SkipNestedArrays(FArchive& Ar, int32 ElementSize) {
+    const int32 Count = Ar.ReadCount(4);
+    for (int32 i = 0; i < Count && !Ar.IsError(); i++)
+        SkipArray(Ar, ElementSize);
+}
+
+//! Delta Force backports Nanite to UE 4.27 with its own metadata arrays.
+void SkipDeltaForceNaniteResources(FArchive& Ar) {
+    FStripDataFlags StripFlags(Ar);
+    if (StripFlags.IsAudioVisualDataStripped())
+        return;
+    constexpr uint32 StreamingDataInDDC = 0x4;
+    uint32 ResourceFlags = 0;
+    Ar << ResourceFlags;
+    if ((ResourceFlags & StreamingDataInDDC) == 0) {
+        FByteBulkData StreamablePages;
+        StreamablePages.Serialize(Ar);
+    }
+    SkipArray(Ar, 1);
+    SkipArray(Ar, 20);
+    SkipArray(Ar, 224);
+    SkipArray(Ar, 4);
+    SkipArray(Ar, 2);
+    SkipArray(Ar, 48);
+    SkipArray(Ar, 4);
+    SkipArray(Ar, 16);
+    SkipArray(Ar, 4);
+    FBoxSphereBounds MeshBounds;
+    Ar << MeshBounds;
+    SkipArray(Ar, 2);
+    Ar.SkipBytes(4 * 5 + 2 * 2 + 4 + 8);
+    SkipNestedArrays(Ar, 12);
+    SkipNestedArrays(Ar, 4);
+    SkipNestedArrays(Ar, 8);
+    SkipNestedArrays(Ar, 16);
+    SkipNestedArrays(Ar, 4);
+    SkipArray(Ar, 4);
+    Ar.SkipBytes(4 + 4);
+    SkipArray(Ar, 4);
+}
+
+}
+
+//! Delta Force adds ray tracing and fallback LODs, and its own Nanite resources, cards and distance fields.
+void FStaticMeshRenderData::SerializeDeltaForce(FArchive& Ar) {
+    const auto ReadLODs = [&Ar](TArray<FStaticMeshLODResources>& LODs) {
+        const int32 Count = Ar.ReadCount(16);
+        LODs.Empty(Count);
+        for (int32 i = 0; i < Count && !Ar.IsError(); i++)
+            LODs[LODs.AddDefaulted()].Serialize(Ar);
+    };
+    ReadLODs(LODResources);
+    TArray<FStaticMeshLODResources> RayTracingLODs;
+    TArray<FStaticMeshLODResources> FallbackLODs;
+    ReadLODs(RayTracingLODs);
+    ReadLODs(FallbackLODs);
+    Ar << NumInlinedLODs;
+    SkipDeltaForceNaniteResources(Ar);
+    FStripDataFlags CardFlags(Ar);
+    if (!CardFlags.IsAudioVisualDataStripped() && !CardFlags.IsClassDataStripped(2))
+        for (int32 i = 0; i < LODResources.Num() && !Ar.IsError(); i++) {
+            bool bValid = false;
+            Ar << bValid;
+            if (!bValid)
+                continue;
+            FBox CardBounds;
+            bool bMostlyTwoSided = false;
+            Ar << CardBounds << bMostlyTwoSided;
+            SkipArray(Ar, 5 * 12 + 1);
+        }
+    FStripDataFlags DistanceFieldFlags(Ar);
+    if (!DistanceFieldFlags.IsAudioVisualDataStripped() && !DistanceFieldFlags.IsClassDataStripped(1))
+        for (int32 i = 0; i < LODResources.Num() && !Ar.IsError(); i++) {
+            bool bValid = false;
+            Ar << bValid;
+            if (bValid)
+                SkipDistanceField5(Ar);
+        }
+    bool bCustom = false;
+    Ar << Bounds << bLODsShareStaticLighting << bCustom;
+    for (float& Size : ScreenSize) {
+        bool bCooked = false;
+        Ar << bCooked << Size;
+    }
+}
+
 void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
     const EGame Game = Ar.GetGame();
     if (Game == EGame::GAME_DeadIsland2) {
         SerializeDeadIsland2(Ar);
+        return;
+    }
+    if (Game == EGame::GAME_DeltaForce) {
+        SerializeDeltaForce(Ar);
         return;
     }
     if (bStreamableLODs) {
@@ -908,7 +1001,7 @@ void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
     //! Abzu streams four UV sets instead of eight.
     if (!Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::TextureStreamingMeshUVChannelData, EGame::GAME_UE4_14))
         Ar.SkipBytes(4 * (Game == EGame::GAME_Abzu ? 4 : MaxStreamingTexCoords) + 4);
-    if (Game == EGame::GAME_DeltaForce || Game == EGame::GAME_DeadzoneRogue)
+    if (Game == EGame::GAME_DeadzoneRogue)
         Ar.SkipBytes(4);
     if (Game == EGame::GAME_InfinityNikki || Game == EGame::GAME_RogueCompany)
         Ar.SkipBytes(8);
