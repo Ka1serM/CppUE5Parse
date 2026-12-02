@@ -11,6 +11,7 @@
 #include "CppUE5Parse/GameTypes/Century/CenturyDecrypt.h"
 #include "CppUE5Parse/GameTypes/GameForPeace/GameForPeaceIni.h"
 #include "CppUE5Parse/GameTypes/GangstarMirageCity/GangstarMirageCityAes.h"
+#include "CppUE5Parse/GameTypes/MarvelRivals/MarvelRivalsAes.h"
 #include "CppUE5Parse/GameTypes/SleeplessWilds/SleeplessWildsOodle.h"
 #include "CppUE5Parse/VFS/Pak.h"
 #include "Test.h"
@@ -263,6 +264,16 @@ TEST(marvelRivalsEncryptedLimitHashesPath) {
     ue5parse::FPakEntry second;
     ue5parse::applyEntryPath(info, "Marvel/Content/Paks/Test.umap", second);
     CHECK(second.encryptedLimit == 3840);
+}
+
+TEST(tamasShadowveilEncryptedLimitMatchesMarvelRivals) {
+    FPakInfo info;
+    info.game = EGame::GAME_TamasShadowveil;
+    ue5parse::FPakEntry entry;
+    ue5parse::applyEntryPath(info, "Marvel/Content/Paks/Test.umap", entry);
+    CHECK(entry.encryptedLimit == 3840);
+    std::string_view lower = "marvel/content/paks/test.umap";
+    CHECK(ue5parse::getNetEaseEncryptedSize(std::as_bytes(std::span(lower))) == 3840);
 }
 
 TEST(wutheringWavesEncryptedLimitFollowsEntryByte) {

@@ -5,6 +5,7 @@
 
 #include "CppUE5Parse/Core/ByteReader.h"
 #include "CppUE5Parse/Core/Check.h"
+#include "CppUE5Parse/GameTypes/MarvelRivals/MarvelRivalsAes.h"
 #include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
 #include "CppUE5Parse/GameTypes/SleeplessWilds/SleeplessWildsOodle.h"
 #include "CppUE5Parse/VFS/BlockReader.h"
@@ -385,8 +386,9 @@ namespace {
 class IoStoreBlocks final : public BlockList {
 public:
     IoStoreBlocks(const IoStoreToc& toc, std::span<const std::unique_ptr<FileSource>> partitions, std::span<const Decompressor* const> decompressors,
-                  const Decryptor* decryptor, std::size_t firstChunkBlock)
-        : toc(toc), partitions(partitions), decompressors(decompressors), decryptor(decryptor), firstChunkBlock(firstChunkBlock) {}
+                  const Decryptor* decryptor, std::size_t firstChunkBlock, std::uint64_t encryptedLimit)
+        : toc(toc), partitions(partitions), decompressors(decompressors), decryptor(decryptor), firstChunkBlock(firstChunkBlock),
+          encryptedLimit(encryptedLimit) {}
 
     Result<StoredBlock> getBlock(std::size_t index) const override {
         if (index >= toc.getBlockCount())
@@ -432,8 +434,8 @@ private:
     Result<void> decryptBlock(std::size_t index, std::span<std::byte> stored) const {
         DecryptRequest request;
         request.data = stored;
-        if (toc.getGame() == EGame::GAME_MindsEye)
-            request.data = stored.first(std::min(stored.size(), getMindsEyeEncryptedSize(index)));
+        if (encryptedLimit != UINT64_MAX)
+            request.data = stored.first(std::min(stored.size(), getPartialEncryptedSize(index)));
         if (request.data.empty())
             return {};
         request.keyGuid = toc.getEncryptionKeyGuid();
@@ -448,9 +450,9 @@ private:
         return decryptor->decrypt(request);
     }
 
-    //! Minds Eye encrypts the first 0x1000 bytes of a chunk: CUE4Parse decrypts whole blocks while they are smaller than the bytes left, then the rest in one block.
-    std::size_t getMindsEyeEncryptedSize(std::size_t index) const {
-        std::uint64_t left = 0x1000;
+    //! CUE4Parse decrypts whole blocks while they are smaller than the encrypted bytes left, then the rest in one block.
+    std::size_t getPartialEncryptedSize(std::size_t index) const {
+        std::uint64_t left = encryptedLimit;
         for (std::size_t block = firstChunkBlock; block <= index && left > 0; block++) {
             std::uint64_t stored = alignUp(toc.getBlock(block).compressedSize, aesBlock);
             if (block == index)
@@ -465,7 +467,17 @@ private:
     std::span<const Decompressor* const> decompressors;
     const Decryptor* decryptor;
     std::size_t firstChunkBlock;
+    std::uint64_t encryptedLimit;
 };
+
+//! Minds Eye encrypts the first 0x1000 bytes of a chunk; Tamas: Shadowveil encrypts as many bytes as the hash of the chunk ID gives.
+std::uint64_t getEncryptedLimit(const IoStoreToc& toc, std::size_t chunkIndex) {
+    if (toc.getGame() == EGame::GAME_MindsEye)
+        return 0x1000;
+    if (toc.getGame() == EGame::GAME_TamasShadowveil)
+        return getNetEaseEncryptedSize(std::as_bytes(std::span(toc.getChunkId(chunkIndex).bytes)));
+    return UINT64_MAX;
+}
 
 }
 
@@ -475,7 +487,8 @@ Result<void> IoStoreContainer::read(std::size_t chunkIndex, std::uint64_t offset
     FIoOffsetAndLength chunk = toc.getOffsetAndLength(chunkIndex);
     if (offset > chunk.length || output.size() > chunk.length - offset)
         return fail(ErrorCode::ReadPastEnd, "IoStoreContainer.read.range", offset);
-    IoStoreBlocks blocks(toc, partitions, decompressors, decryptor, static_cast<std::size_t>(chunk.offset / toc.getCompressionBlockSize()));
+    IoStoreBlocks blocks(toc, partitions, decompressors, decryptor, static_cast<std::size_t>(chunk.offset / toc.getCompressionBlockSize()),
+                         getEncryptedLimit(toc, chunkIndex));
     return readBlocks(blocks, toc.getCompressionBlockSize(), chunk.offset + offset, output, stop);
 }
 

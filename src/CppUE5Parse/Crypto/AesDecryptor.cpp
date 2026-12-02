@@ -79,6 +79,7 @@ bool hasGameDecryption(EGame game) {
     case EGame::GAME_OnePieceAmbition:
     case EGame::GAME_ApexLegendsMobile:
     case EGame::GAME_MarvelRivals:
+    case EGame::GAME_TamasShadowveil:
     case EGame::GAME_Undawn:
     case EGame::GAME_PaxDei:
     case EGame::GAME_3on3FreeStyleRebound:
@@ -315,6 +316,9 @@ Result<void> AesDecryptor::decryptGame(const DecryptRequest& request, std::size_
             decryptMarvelRivals(data, keys[keyIndex]);
         else
             aes();
+        return {};
+    case EGame::GAME_TamasShadowveil:
+        decryptMarvelRivals(data, keys[keyIndex]);
         return {};
     case EGame::GAME_Undawn:
         decryptUndawn(data, keys[keyIndex]);

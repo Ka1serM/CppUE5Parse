@@ -7,9 +7,9 @@
 #include <string>
 
 #include "CppUE5Parse/Core/Check.h"
-#include "CppUE5Parse/Crypto/Blake3.h"
 #include "CppUE5Parse/GameTypes/ArenaBreakoutInfinite/ArenaBreakoutInfiniteAes.h"
 #include "CppUE5Parse/GameTypes/InZOI/InZOIPakInfo.h"
+#include "CppUE5Parse/GameTypes/MarvelRivals/MarvelRivalsAes.h"
 #include "CppUE5Parse/GameTypes/Century/CenturyDecrypt.h"
 #include "CppUE5Parse/GameTypes/GameForPeace/GameForPeaceIni.h"
 #include "CppUE5Parse/GameTypes/GangstarMirageCity/GangstarMirageCityAes.h"
@@ -965,24 +965,17 @@ Result<std::uint32_t> readPakEntry(ByteReader& reader, const FPakInfo& info, Pak
 }
 
 bool needsEntryPath(EGame game) {
-    return game == EGame::GAME_MarvelRivals || game == EGame::GAME_WutheringWaves || game == EGame::GAME_OperationApocalypse || game == EGame::GAME_MindsEye
+    return game == EGame::GAME_MarvelRivals || game == EGame::GAME_TamasShadowveil || game == EGame::GAME_WutheringWaves || game == EGame::GAME_OperationApocalypse || game == EGame::GAME_MindsEye
            || game == EGame::GAME_ArenaBreakoutInfinite || game == EGame::GAME_Snowbreak || game == EGame::GAME_Strinova
            || game == EGame::GAME_NevernessToEverness || game == EGame::GAME_GameForPeace;
 }
 
 void applyEntryPath(const FPakInfo& info, std::string_view path, FPakEntry& entry) {
     switch (info.game) {
-    case EGame::GAME_MarvelRivals: {
-        //! Marvel Rivals hashes 0x44332211 and the lower-case path with BLAKE3 to get the encrypted size.
-        std::string seeded = "\x11\x22\x33\x44";
-        for (char c : path)
-            seeded.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
-        std::array<std::uint8_t, 32> hash = hashBlake3(std::as_bytes(std::span(seeded)));
-        std::uint64_t first = 0;
-        std::memcpy(&first, hash.data(), sizeof(first));
-        entry.encryptedLimit = static_cast<std::uint32_t>((63 * (first % 0x3D) + 319) & ~std::uint64_t{0x3F});
+    case EGame::GAME_MarvelRivals:
+    case EGame::GAME_TamasShadowveil:
+        entry.encryptedLimit = getNetEaseEncryptedSize(path);
         return;
-    }
     case EGame::GAME_OperationApocalypse:
     case EGame::GAME_MindsEye:
         entry.encryptedLimit = 0x1000;
