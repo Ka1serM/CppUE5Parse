@@ -19,8 +19,16 @@ void ULandscapeHeightfieldCollisionComponent::Serialize(FArchive& Ar) {
     Super::Serialize(Ar);
     if (Ar.GetGame() == EGame::GAME_WorldofJadeDynasty)
         Ar.SkipBytes(16);
-    if (Ar.IsError() || Ar.UEVer() < EUnrealEngineObjectUE4Version::LANDSCAPE_COLLISION_DATA_COOKING)
+    if (Ar.IsError())
         return;
+    if (Ar.UEVer() < EUnrealEngineObjectUE4Version::LANDSCAPE_COLLISION_DATA_COOKING) {
+        //! Cooked packages from before collision data cooking keep the word bulk data CollisionHeightData.
+        if (Ar.IsFilterEditorOnly()) {
+            FByteBulkData CollisionHeightData;
+            CollisionHeightData.Serialize(Ar);
+        }
+        return;
+    }
     bool bCooked = false;
     Ar << bCooked;
     if (!bCooked)
