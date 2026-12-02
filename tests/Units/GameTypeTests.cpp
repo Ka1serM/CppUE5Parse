@@ -15,6 +15,7 @@
 #include "CppUE5Parse/GameTypes/ArenaBreakoutInfinite/ArenaBreakoutInfiniteAes.h"
 #include "CppUE5Parse/GameTypes/FinalFantasy7Rebirth/FinalFantasy7RebirthMesh.h"
 #include "CppUE5Parse/GameTypes/HonorOfKingsWorld/HonorOfKingsWorldTangents.h"
+#include "CppUE5Parse/GameTypes/RED/REDLocalizeText.h"
 #include "CppUE5Parse/GameTypes/InZOI/InZOIPakInfo.h"
 #include "CppUE5Parse/GameTypes/PropertyTypeGuesses.h"
 #include "CppUE5Parse/GameTypes/RocoKingdomWorld/RocoKingdomWorldMorphTarget.h"
@@ -201,6 +202,13 @@ TEST(qTangentKeepsBinormalSignInW) {
     CHECK(std::abs(turned.tangentX[0]) < 1e-6f);
     CHECK(std::abs(turned.tangentX[1] - 1.0f) < 1e-6f);
     CHECK(turned.tangentZ[3] == 1.0f);
+}
+
+TEST(redLocalizeTextPairsKeyAndTextLines) {
+    std::string_view text = "\xEF\xBB\xBFkey1\r\nfirst\nkey2\rsecond\r\nlonely";
+    auto entries = ue5parse::decodeREDLocalizeText(std::as_bytes(std::span(text)));
+    using Entry = std::pair<std::string, std::string>;
+    CHECK(entries == (std::vector<Entry>{{"key1", "first"}, {"key2", "second"}}));
 }
 
 TEST(finalFantasy7RebirthIndexBufferWithoutBatchesKeepsStockBuffer) {
