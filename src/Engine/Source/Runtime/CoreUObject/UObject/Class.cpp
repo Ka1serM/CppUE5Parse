@@ -670,8 +670,20 @@ uint32 UScriptStruct::GetStructTypeHash(const void* Src) const {
     return Hash;
 }
 
+//! Mortal Kombat 1 reads a struct that has no serializer of its own with the serializer of its first native super struct.
+static bool SerializeWithNativeSuper(const UScriptStruct* Struct, FArchive& Ar, void* Value) {
+    for (const UStruct* Super = Struct->GetSuperStruct(); Super != nullptr; Super = Super->GetSuperStruct()) {
+        const FCppStructOps* Ops = static_cast<const UScriptStruct*>(Super)->GetCppStructOps();
+        if (Ops != nullptr)
+            return Ops->Serialize != nullptr && Ops->Serialize(Ar, Value);
+    }
+    return false;
+}
+
 void UScriptStruct::SerializeItem(FArchive& Ar, void* Value) const {
     if (CppStructOps != nullptr && CppStructOps->Serialize != nullptr && CppStructOps->Serialize(Ar, Value))
+        return;
+    if (CppStructOps == nullptr && Ar.GetGame() == EGame::GAME_MortalKombat1 && SerializeWithNativeSuper(this, Ar, Value))
         return;
     if (Ar.UseRawPropertySerialization())
         SerializeRawProperties(Ar, Value);

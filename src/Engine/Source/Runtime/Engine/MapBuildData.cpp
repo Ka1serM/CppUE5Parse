@@ -39,6 +39,11 @@ FArchive& operator<<(FArchive& Ar, FReflectionCaptureMapBuildData& ReflectionCap
         Ar.CustomVerAtLeast(FUE5ReleaseStreamObjectVersion::GUID, FUE5ReleaseStreamObjectVersion::ExcludeBrightnessFromEncodedHDRCubemap, EGame::GAME_UE5_0);
     if (bStoresBrightness && !bExcludesBrightness)
         Ar << ReflectionCaptureMapBuildData.Brightness;
+    //! Mortal Kombat 1 saves 60 bytes of its own and then only the encoded capture texture.
+    if (Ar.GetGame() == EGame::GAME_MortalKombat1) {
+        Ar.SkipBytes(60);
+        return Ar << ReflectionCaptureMapBuildData.EncodedCaptureData;
+    }
     Ar << ReflectionCaptureMapBuildData.FullHDRCapturedData;
     if (Ar.GetGame() == EGame::GAME_FinalFantasy7Rebirth || Ar.GetGame() == EGame::GAME_ArenaBreakoutInfinite)
         Ar.SkipBytes(4);
