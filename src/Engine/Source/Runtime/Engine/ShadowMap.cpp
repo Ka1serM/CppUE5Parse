@@ -9,7 +9,10 @@ UShadowMapTexture2D::UShadowMapTexture2D(const FObjectInitializer& ObjectInitial
 }
 
 void FShadowMap2D::Serialize(FArchive& Ar) {
-    Ar << LightGuids << Texture << CoordinateScale << CoordinateBias;
+    Ar << LightGuids;
+    if (Ar.GetGame() == EGame::GAME_LordOfMysteries)
+        Ar.SkipBytes(8);
+    Ar << Texture << CoordinateScale << CoordinateBias;
     for (bool& bValid : bChannelValid)
         Ar << bValid;
     if (Ar.UEVer() >= EUnrealEngineObjectUE4Version::STATIC_SHADOWMAP_PENUMBRA_SIZE) {
