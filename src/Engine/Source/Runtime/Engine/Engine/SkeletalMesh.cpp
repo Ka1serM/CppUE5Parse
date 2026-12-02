@@ -6,6 +6,7 @@
 #include "Engine/Source/Runtime/Engine/EngineUtils.h"
 #include "Engine/Source/Runtime/Engine/Materials/MaterialInterface.h"
 #include "Engine/Source/Runtime/Engine/PhysicsEngine/BodySetup.h"
+#include "Engine/Source/Runtime/Engine/StaticMeshResources.h"
 
 namespace ue5parse::runtime {
 
@@ -29,6 +30,34 @@ const TArray<FSkeletalMaterial>& USkinnedAsset::GetMaterials() const {
 
 namespace {
 
+//! Gears of War: E-Day adds a bulk array and records of its own after the cooked flag.
+void SkipGearsofWarEDayCookedData(FArchive& Ar) {
+    SkipBulkSerializedArray(Ar);
+    Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(4)) * 4);
+    const int32 Count = Ar.ReadCount(16);
+    for (int32 i = 0; i < Count && !Ar.IsError(); i++) {
+        Ar.SkipBytes(8);
+        Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(4)) * 4);
+        Ar.SkipBytes(4);
+    }
+    Ar.SkipBytes(32);
+}
+
+//! Gears of War: E-Day adds optional data of its own after the render data.
+void SkipGearsofWarEDayRenderGameData(FArchive& Ar) {
+    bool bHasData = false;
+    Ar << bHasData;
+    if (!bHasData)
+        return;
+    Ar.SkipBytes(16);
+    const int32 FirstCount = Ar.ReadCount(4);
+    for (int32 i = 0; i < FirstCount && !Ar.IsError(); i++)
+        Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(3)) * 3);
+    const int32 SecondCount = Ar.ReadCount(4);
+    for (int32 i = 0; i < SecondCount && !Ar.IsError(); i++)
+        Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(32)) * 32);
+}
+
 //! Data that games add after each skeletal material.
 void SkipMaterialGameData(FArchive& Ar) {
     switch (Ar.GetGame()) {
@@ -41,6 +70,7 @@ void SkipMaterialGameData(FArchive& Ar) {
     case EGame::GAME_DaysGone:
     case EGame::GAME_WorldofJadeDynasty:
     case EGame::GAME_AssaultFireFuture:
+    case EGame::GAME_SleeplessWilds:
         Ar.SkipBytes(4);
         return;
     case EGame::GAME_Strinova:
@@ -105,6 +135,8 @@ void USkeletalMesh::Serialize(FArchive& Ar) {
         Ar << bCooked;
         bCooked = bCooked && !IsTemplate();
     }
+    if (Ar.GetGame() == EGame::GAME_GearsofWarEDay)
+        SkipGearsofWarEDayCookedData(Ar);
     if (bCooked) {
         RenderData = std::make_unique<FSkeletalMeshRenderData>();
         if (Ar.GetGame() == EGame::GAME_GameForPeace)
@@ -126,8 +158,15 @@ void USkeletalMesh::Serialize(FArchive& Ar) {
                 SkipDistanceField5(Ar);
         }
     }
+    if (Ar.GetGame() == EGame::GAME_GearsofWarEDay)
+        SkipGearsofWarEDayRenderGameData(Ar);
+    if (Ar.GetGame() == EGame::GAME_MonsterHunterOutlanders)
+        Ar.SkipBytes(8);
     TArray<UObject*> DummyObjs;
-    Ar << DummyObjs;
+    if (Ar.GetGame() == EGame::GAME_Back4Blood)
+        Ar.SkipBytes(8);
+    else
+        Ar << DummyObjs;
     if (!Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::TextureStreamingMeshUVChannelData, EGame::GAME_UE4_14)) {
         TArray<float> CachedStreamingTextureFactors;
         Ar << CachedStreamingTextureFactors;

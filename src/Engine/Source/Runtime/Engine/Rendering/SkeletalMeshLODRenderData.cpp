@@ -444,6 +444,33 @@ void FSkinWeightVertexBuffer::ReadWeights(FArchive& Ar, std::span<const std::byt
 
 namespace {
 
+//! Gears of War: E-Day adds two lists of records of its own after the cloth mapping of a render section.
+void SkipGearsofWarEDaySectionData(FArchive& Ar) {
+    const int32 Count = Ar.ReadCount(4);
+    for (int32 i = 0; i < Count && !Ar.IsError(); i++) {
+        Ar.SkipBytes(112);
+        const int32 InnerCount = Ar.ReadCount(4);
+        for (int32 j = 0; j < InnerCount && !Ar.IsError(); j++) {
+            Ar.SkipBytes(16);
+            SkipArray(Ar, 3);
+        }
+        SkipArray(Ar, 3);
+        SkipArray(Ar, 3);
+        SkipArray(Ar, 4);
+        SkipArray(Ar, 4);
+        Ar.SkipBytes(30);
+    }
+    Ar.SkipBytes(4);
+    const int32 SecondCount = Ar.ReadCount(4);
+    for (int32 i = 0; i < SecondCount && !Ar.IsError(); i++) {
+        Ar.SkipBytes(160);
+        SkipArray(Ar, 3);
+        Ar.SkipBytes(4);
+    }
+    SkipArray(Ar, 3);
+    SkipArray(Ar, 7);
+}
+
 //! Bytes that games add at the end of a render section.
 int64 GetRenderSectionGameDataSize(EGame Game) {
     switch (Game) {
@@ -453,6 +480,8 @@ int64 GetRenderSectionGameDataSize(EGame Game) {
     case EGame::GAME_BladeAndSoul:
     case EGame::GAME_SYNCED:
     case EGame::GAME_StarWarsHunters:
+    case EGame::GAME_NeedForSpeedMobile:
+    case EGame::GAME_ValorantSource:
         return 4;
     case EGame::GAME_FragPunk:
     case EGame::GAME_InfinityNikki:
@@ -489,10 +518,12 @@ FArchive& operator<<(FArchive& Ar, FSkelMeshRenderSection& Section) {
         Ar.SkipBytes(4);
     Ar << Section.bCastShadow;
     if (Game == EGame::GAME_FinalFantasy7Rebirth || Game == EGame::GAME_HogwartsLegacy || Game == EGame::GAME_Snowbreak
-        || Game == EGame::GAME_ChasingKaleidoRIDER)
+        || Game == EGame::GAME_ChasingKaleidoRIDER || Game == EGame::GAME_NeedForSpeedMobile)
         Ar.SkipBytes(4);
     if (Ar.CustomVerAtLeast(FUE5MainStreamObjectVersion::GUID, FUE5MainStreamObjectVersion::SkelMeshSectionVisibleInRayTracingFlagAdded, EGame::GAME_UE5_0))
         Ar << Section.bVisibleInRayTracing;
+    if (Game == EGame::GAME_MonsterHunterOutlanders)
+        Ar.SkipBytes(4);
     Ar << Section.BaseVertexIndex;
     const bool bClothMappingLODs =
         Ar.CustomVerAtLeast(FUE5ReleaseStreamObjectVersion::GUID, FUE5ReleaseStreamObjectVersion::AddClothMappingLODBias, EGame::GAME_UE5_0);
@@ -503,6 +534,10 @@ FArchive& operator<<(FArchive& Ar, FSkelMeshRenderSection& Section) {
             Section.bHasClothingData = true;
         Ar.SkipBytes(static_cast<int64>(Count) * MeshToMeshVertDataSize);
     }
+    if (Game == EGame::GAME_GearsofWarEDay)
+        SkipGearsofWarEDaySectionData(Ar);
+    if (Game == EGame::GAME_TamasShadowveil)
+        Ar.SkipBytes(8);
     Ar << Section.BoneMap << Section.NumVertices << Section.MaxBoneInfluences;
     //! UE 5.8 packs bUnifiedBoneMap into the top bit of MaxBoneInfluences.
     if (Ar.GetGame() >= EGame::GAME_UE5_8) {
@@ -524,6 +559,10 @@ FArchive& operator<<(FArchive& Ar, FSkelMeshRenderSection& Section) {
         int32 Data = 0;
         Ar << Data;
         Section.CustomData = Data;
+    }
+    if (Game == EGame::GAME_DeadIsland2) {
+        SkipArray(Ar, 18);
+        Ar.SkipBytes(2);
     }
     Ar.SkipBytes(GetRenderSectionGameDataSize(Game));
     return Ar;
@@ -577,6 +616,14 @@ void FSkeletalMeshLODRenderData::SerializeStreamedData(FArchive& Ar, bool bHasVe
     const EGame Game = Ar.GetGame();
     if (Game == EGame::GAME_EvilWest)
         Ar.SkipBytes(22);
+    //! Gears of War: E-Day writes an empty color buffer even when the mesh has vertex colors.
+    if (Game == EGame::GAME_GearsofWarEDay && bHasVertexColors && Ar.GetRemaining() >= 4) {
+        const int64 Position = Ar.Tell();
+        int32 Stride = 0;
+        Ar << Stride;
+        Ar.Seek(Position);
+        bHasVertexColors = Stride != 0;
+    }
     if (bHasVertexColors)
         StaticVertexBuffers.ColorVertexBuffer.Serialize(Ar);
     if (HasTessellation(Ar) && !StripFlags.IsClassDataStripped(CDSF_AdjacencyData) && Game != EGame::GAME_GTATheTrilogyDefinitiveEdition
@@ -867,9 +914,16 @@ void FSkeletalMeshLODRenderData::SerializeCooked(FArchive& Ar, bool bHasVertexCo
     if (Game != EGame::GAME_Splitgate)
         Ar << bIsLODOptional;
     Ar << bStreamedDataInlined << RequiredBones;
+    if (Game == EGame::GAME_GearsofWarEDay)
+        SkipArray(Ar, 2);
+    if (Game == EGame::GAME_NeedForSpeedMobile)
+        Ar.SkipBytes(4);
     if (StripFlags.IsAudioVisualDataStripped() || bIsLODOptional)
         return;
-    Ar << RenderSections << ActiveBoneIndices;
+    Ar << RenderSections;
+    if (Game == EGame::GAME_DeadIsland2)
+        RenderSections.RemoveAll([](const FSkelMeshRenderSection& Section) { return Section.bDisabled; });
+    Ar << ActiveBoneIndices;
     if (Game == EGame::GAME_KenaBridgeofSpirits)
         SkipArray(Ar, 1);
     if (Game == EGame::GAME_FragPunk)
