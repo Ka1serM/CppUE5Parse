@@ -148,8 +148,13 @@ void UMorphTarget::Serialize(FArchive& Ar) {
         Ar << bCooked;
     if (Game == EGame::GAME_NevernessToEverness)
         Ar << bCooked;
-    if (Game == EGame::GAME_MortalKombat1)
-        Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(4)) * 4);
+    if (Game == EGame::GAME_MortalKombat1) {
+        TArray<int32> GameData;
+        Ar << GameData;
+        //! Mortal Kombat 1 keeps no LOD models when the last value is not zero.
+        if (GameData.Num() > 0 && GameData[GameData.Num() - 1] != 0)
+            return;
+    }
     Ar << MorphLODModels;
     if (Ar.IsError())
         return;

@@ -50,7 +50,12 @@ struct ICompressedAnimData {
     int32 CompressedNumberOfKeys = 0;
 
     virtual ~ICompressedAnimData() = default;
-    virtual void SerializeCompressedData(FArchive& Ar) { Ar << CompressedNumberOfKeys; }
+    virtual void SerializeCompressedData(FArchive& Ar) {
+        Ar << CompressedNumberOfKeys;
+        //! The editor keeps the bone compression error stats of 16 bytes.
+        if (!Ar.IsFilterEditorOnly())
+            Ar.SkipBytes(16);
+    }
     virtual void Bind(std::span<const std::byte> BulkData) = 0;
     virtual bool IsValid() const = 0;
 };
