@@ -67,6 +67,11 @@ void UMaterial::Serialize(FArchive& Ar) {
     Super::Serialize(Ar);
     if (Ar.IsError())
         return;
+    //! UE3 writes its compiled material resources after the properties, which CUE4Parse does not read either.
+    if (Ar.GetGame() < EGame::GAME_UE4_0) {
+        Ar.Seek(Ar.TotalSize());
+        return;
+    }
     SkipInlineShaderMaps(Ar);
 }
 
