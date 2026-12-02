@@ -219,6 +219,11 @@ FArchive& operator<<(FArchive& Ar, FStaticMeshSection& Section) {
     Ar << Section.bEnableCollision << Section.bCastShadow;
     if (Game == EGame::GAME_PlayerUnknownsBattlegrounds)
         Ar.SkipBytes(5);
+    if (Game == EGame::GAME_NeedForSpeedMobile) {
+        int32 Data = 0;
+        Ar << Data;
+        Section.CustomData = Data;
+    }
     if (Game == EGame::GAME_AssaultFireFuture)
         return Ar;
     if (Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::StaticMeshSectionForceOpaqueField, EGame::GAME_UE4_25))
@@ -230,10 +235,14 @@ FArchive& operator<<(FArchive& Ar, FStaticMeshSection& Section) {
         Ar << Data;
         Section.CustomData = Data;
     }
+    if (Game == EGame::GAME_WutheringWaves)
+        SkipArray(Ar, 4);
     if (Game >= EGame::GAME_UE4_26)
         Ar << Section.bVisibleInRayTracing;
     if (Game == EGame::GAME_Grounded || Game == EGame::GAME_Dauntless)
         Ar.SkipBytes(8);
+    if (Game == EGame::GAME_ValorantSource)
+        Ar.SkipBytes(12);
     if (Game >= EGame::GAME_UE5_1)
         Ar << Section.bAffectDistanceFieldLighting;
     switch (Game) {
@@ -241,7 +250,6 @@ FArchive& operator<<(FArchive& Ar, FStaticMeshSection& Section) {
     case EGame::GAME_Grounded:
     case EGame::GAME_Grounded2:
     case EGame::GAME_RacingMaster:
-    case EGame::GAME_WutheringWaves:
     case EGame::GAME_MetroAwakening:
     case EGame::GAME_Avowed:
     case EGame::GAME_OutlastTrials:
@@ -329,6 +337,10 @@ int64 GetStreamedGameDataSize(EGame Game) {
         return 29;
     case EGame::GAME_ArenaBreakoutInfinite:
         return 16;
+    case EGame::GAME_GangstarMirageCity:
+        return 44;
+    case EGame::GAME_NeedForSpeedMobile:
+        return 32;
     case EGame::GAME_TheFinals:
     case EGame::GAME_ArcRaiders:
         return 12;
@@ -337,6 +349,9 @@ int64 GetStreamedGameDataSize(EGame Game) {
         return 4;
     case EGame::GAME_FateTrigger:
         return 5;
+    case EGame::GAME_Splitgate2:
+    case EGame::GAME_Empulse:
+        return 1;
     default:
         return 0;
     }
@@ -480,8 +495,13 @@ void FStaticMeshLODResources::Serialize(FArchive& Ar) {
     if (Game >= EGame::GAME_UE5_6)
         Ar << SourceMeshBounds.emplace();
     Ar << MaxDeviation;
-    if (Game == EGame::GAME_ThePathless)
+    if (Game == EGame::GAME_ThePathless || Game == EGame::GAME_ARKSurvivalAscended || Game == EGame::GAME_MonsterHunterOutlanders)
         Ar.SkipBytes(4);
+    if (Game == EGame::GAME_NeedForSpeedMobile) {
+        SkipArray(Ar, 36);
+        SkipArray(Ar, 28);
+        Ar.SkipBytes(8);
+    }
     if (Ar.IsError())
         return;
     if (Game < EGame::GAME_UE4_23) {
@@ -525,11 +545,19 @@ void FStaticMeshLODResources::Serialize(FArchive& Ar) {
         Ar.SkipBytes(8 + 4 * 4 + 2 * 4 + 2 * 4 + 5 * 2 * 4);
         if (HasTessellation(Ar))
             Ar.SkipBytes(2 * 4);
-        Ar.SkipBytes(Game >= EGame::GAME_UE5_6 ? RayTracingRawDataHeaderSize : GetStreamedGameDataSize(Game));
+        Ar.SkipBytes((Game >= EGame::GAME_UE5_6 ? RayTracingRawDataHeaderSize : 0) + GetStreamedGameDataSize(Game));
     }
     Ar.SkipBytes(12);
     if (Game == EGame::GAME_StarWarsJediSurvivor || Game == EGame::GAME_TheFinals || Game == EGame::GAME_ArcRaiders)
         Ar.SkipBytes(4);
+    if (Game == EGame::GAME_NeedForSpeedMobile) {
+        const int32 Count = Ar.ReadCount(12);
+        for (int32 i = 0; i < Count && !Ar.IsError(); i++) {
+            Ar.SkipBytes(4);
+            SkipArray(Ar, 4);
+            SkipArray(Ar, 4);
+        }
+    }
 }
 
 void FStaticMeshRenderData::SerializeDistanceFields(FArchive& Ar) {
@@ -878,6 +906,17 @@ void UStaticMesh::SkipOccluderData(FArchive& Ar) {
         const int32 Count = Ar.ReadCount(8);
         for (int32 Index = 0; Index < Count && !Ar.IsError(); Index++)
             SkipBulkArrays(Ar, 2);
+        return;
+    }
+    case EGame::GAME_NeedForSpeedMobile: {
+        SkipBulkArrays(Ar, 3);
+        Ar.SkipBytes(4);
+        const int32 Count = Ar.ReadCount(12);
+        for (int32 Index = 0; Index < Count && !Ar.IsError(); Index++) {
+            Ar.SkipBytes(4);
+            SkipArray(Ar, 4);
+            SkipArray(Ar, 4);
+        }
         return;
     }
     case EGame::GAME_HonorofKingsWorld:

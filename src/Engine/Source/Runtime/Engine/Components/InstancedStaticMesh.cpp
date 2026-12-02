@@ -187,6 +187,10 @@ void SkipCookedRenderData(FArchive& Ar) {
     }
     if (Ar.GetGame() == EGame::GAME_AssaultFireFuture)
         SkipBulkSerializedArray(Ar);
+    if (Ar.GetGame() == EGame::GAME_NeedForSpeedMobile) {
+        SkipBulkSerializedArray(Ar);
+        SkipBulkSerializedArray(Ar);
+    }
     SkipInstanceBufferRenderData(Ar);
     if (Ar.GetGame() == EGame::GAME_Lego2KDrive)
         SkipBulkSerializedArray(Ar);

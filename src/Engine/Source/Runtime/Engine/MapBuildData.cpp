@@ -78,7 +78,7 @@ void UMapBuildDataRegistry::Serialize(FArchive& Ar) {
     const EGame Game = Ar.GetGame();
     //! These games save their own map build data format.
     if (Game == EGame::GAME_Farlight84 || Game == EGame::GAME_OutlastTrials || Game == EGame::GAME_DuetNightAbyss || Game == EGame::GAME_CrystalOfAtlan
-        || Game == EGame::GAME_HonorofKingsWorld)
+        || Game == EGame::GAME_HonorofKingsWorld || Game == EGame::GAME_NeedForSpeedMobile)
         return;
     if (StripFlags.IsAudioVisualDataStripped())
         return;

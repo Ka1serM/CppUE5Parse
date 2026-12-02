@@ -667,8 +667,23 @@ void FSkeletalMeshLODRenderData::SerializeAvailabilityInfo(FArchive& Ar, bool bA
         Ar.SkipBytes(IndexMetaDataSize);
     Ar.SkipBytes(4 * 4 + 4 * 2 + 4 * 2);
     SkinWeightVertexBuffer.SerializeMetaData(Ar);
-    if (Ar.GetGame() == EGame::GAME_StarWarsJediSurvivor)
+    switch (Ar.GetGame()) {
+    case EGame::GAME_NeedForSpeedMobile:
+        Ar.SkipBytes(32);
+        break;
+    case EGame::GAME_MonsterHunterOutlanders:
+        Ar.SkipBytes(28);
+        break;
+    case EGame::GAME_StarWarsJediSurvivor:
         Ar.SkipBytes(4);
+        break;
+    case EGame::GAME_Splitgate2:
+    case EGame::GAME_Empulse:
+        Ar.SkipBytes(1);
+        break;
+    default:
+        break;
+    }
     if (HasClothData()) {
         SkipArray(Ar, GetClothIndexMappingSize(Ar));
         Ar.SkipBytes(4 + 4);

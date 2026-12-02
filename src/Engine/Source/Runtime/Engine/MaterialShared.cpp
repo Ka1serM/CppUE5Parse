@@ -118,7 +118,7 @@ void UnfreezeUE4(FMemoryImageReader& Reader, FRHIUniformBufferLayoutInitializer&
 }
 
 void Unfreeze(FMemoryImageReader& Reader, FRHIUniformBufferLayoutInitializer& Value) {
-    if (Reader.GetGame() < EGame::GAME_UE5_0) {
+    if (Reader.GetGame() < EGame::GAME_UE5_0 && Reader.GetGame() != EGame::GAME_NeedForSpeedMobile) {
         UnfreezeUE4(Reader, Value);
         return;
     }

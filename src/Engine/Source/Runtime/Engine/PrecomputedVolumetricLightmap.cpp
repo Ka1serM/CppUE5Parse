@@ -20,8 +20,12 @@ FArchive& operator<<(FArchive& Ar, FVolumetricLightmapDataLayer& Layer) {
 }
 
 FArchive& operator<<(FArchive& Ar, FPrecomputedVolumetricLightmapData& Volume) {
+    if (Ar.GetGame() == EGame::GAME_NeedForSpeedMobile)
+        Ar.SkipBytes(4);
     if (Ar.GetGame() == EGame::GAME_StarWarsJediSurvivor)
         Ar.SkipBytes(8);
+    if (Ar.GetGame() == EGame::GAME_ValorantSource)
+        Ar.SkipBytes(16);
     Ar << Volume.Bounds << Volume.IndirectionTextureDimensions << Volume.IndirectionTexture;
     Ar << Volume.BrickSize << Volume.BrickDataDimensions;
     FVolumetricLightmapBrickData& BrickData = Volume.BrickData;
@@ -45,8 +49,10 @@ FArchive& operator<<(FArchive& Ar, FPrecomputedVolumetricLightmapData& Volume) {
 }
 
 FArchive& operator<<(FArchive& Ar, std::unique_ptr<FPrecomputedVolumetricLightmapData>& Volume) {
-    bool bValid = false;
-    Ar << bValid;
+    //! Dead Island 2 saves no valid flag, as every volume is valid.
+    bool bValid = Ar.GetGame() == EGame::GAME_DeadIsland2;
+    if (!bValid)
+        Ar << bValid;
     Volume.reset();
     if (!bValid)
         return Ar;
