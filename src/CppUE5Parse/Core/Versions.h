@@ -295,6 +295,127 @@ enum class EGame : std::uint32_t {
     GAME_UE6_LATEST = GAME_UE6_0,
 };
 
+//! Only the UE3 versions that a reader checks; the values are those of Unreal Engine 3.
+enum class EUnrealEngineObjectUE3Version : std::int32_t {
+    Release40 = 40,
+    Release47 = 47,
+    Release50 = 50,
+    Release51 = 51,
+    Release52 = 52,
+    Release55 = 55,
+    Release57 = 57,
+    Release58 = 58,
+    Release64 = 64,
+    DeprecatedHeritageTable = 68,
+    AddedComponentMapToExports = 178,
+    AddedStateStackToUStateFrame = 189,
+    Use64BitFlag = 195,
+    AddedComponentGuid = 196,
+    DeprecatedShortProperties = 209,
+    AddedRawTriangles = 218,
+    AddedArcheType = 220,
+    REMOVE_SIZE_VJOINTPOS = 224,
+    STATICMESH_THUMBNAIL_DISTANCE = 226,
+    ADDED_DECAL_MANAGER = 232,
+    PACKAGEFILESUMMARY_CHANGE = 245,
+    FOBJECTEXPORT_EXPORTFLAGS = 247,
+    MOVED_EXPORTIMPORTMAPS_ADDED_TOTALHEADERSIZE = 249,
+    FIXED_COMPONENT_TEMPLATES = 267,
+    FOLDER_ADDED = 269,
+    REMOVED_COMPONENT_GUID = 273,
+    PACKAGEFILESUMMARY_CHANGE_COOK_VER_ADDED = 277,
+    RENDERING_REFACTOR = 297,
+    REMOVE_STATICMESH_COLLISIONMODEL = 315,
+    LINKERFREE_PACKAGEMAP = 322,
+    ADDED_CACHED_COOKED_XBOX360_DATA = 327,
+    LIGHTMAP_NON_UOBJECT = 332,
+    USE_UMA_RESOURCE_ARRAY_MESH_DATA = 333,
+    ADDED_PACKAGE_COMPRESSION_SUPPORT = 334,
+    STATICMESH_VERTEXBUFFER_MERGE = 364,
+    CHANGED_COMPRESSION_CHUNK_SIZE_TO_128 = 369,
+    ADDED_CACHED_COOKED_PS3_DATA = 376,
+    ADDED_CACHED_COOKED_PC_DATA = 380,
+    ADDED_RAW_SURROUND_DATA = 383,
+    UPDATED_SOUND_NODE_WAVE = 385,
+    ADDED_NUM_CHANNELS = 390,
+    ADDED_LINKER_DEPENDENCIES = 415,
+    CLEANUP_SOUNDNODEWAVE = 420,
+    ADDED_WORLD_EXTRA_REFERENCED_OBJECTS = 430,
+    STATICMESH_VERTEXCOLOR = 434,
+    SHARED_SHADER_PARAMS = 436,
+    ADDED_SIMPLE_LIGHTING = 445,
+    ADDED_BULKSERIALIZE_SANITY_CHECKING = 453,
+    SEPARATED_STATIC_MESH_POSITIONS = 466,
+    MovedColorFromUVItem = 472,
+    AddedCastShadow = 473,
+    AddedFullPrecisionUV = 474,
+    AddedPackageFlags = 475,
+    AddedRemovedNormal = 477,
+    AddedPackageSource = 482,
+    STATICMESH_VERSION_16 = 492,
+    USE_FLOAT16_SKELETAL_MESH_UVS = 493,
+    SKELETAL_MESH_REMOVE_BINORMAL_TANGENT_VECTOR = 494,
+    REMOVED_DECAL_MANAGER_FROM_UWORLD = 496,
+    STATICMESH_FRAGMENTINDEX = 514,
+    SKELMESH_DRAWSKELTREEMANAGER = 515,
+    ADDITIONAL_COOK_PACKAGE_SUMMARY = 516,
+    STATICMESH_VERSION_18 = 532,
+    ADDED_EXTRA_SKELMESH_VERTEX_INFLUENCES = 534,
+    REMOVED_COMPONENT_MAP = 543,
+    REDUCED_STATEFRAME_LATENTACTION_SIZE = 566,
+    ADDED_TEXTURE_FILECACHE_GUIDS = 567,
+    WORLD_PERSISTENT_FACEFXANIMSET = 575,
+    ASSET_THUMBNAILS_IN_PACKAGES = 584,
+    SKELETAL_MESH_SUPPORT_PACKED_POSITION = 592,
+    REMOVED_LEGACY_CONTENT_TAGS = 593,
+    SKELETAL_MESH_SORTING_OPTIONS = 599,
+    INTEGRATED_LIGHTMASS = 600,
+    ADDED_EXTRA_SKELMESH_VERTEX_INFLUENCE_MAPPING = 609,
+    SOUND_CLASS_SERIALISATION_UPDATE = 613,
+    MESH_PAINT_SYSTEM = 615,
+    ADDED_PLATFORMMESHDATA = 618,
+    ADDED_CROSSLEVEL_REFERENCES = 623,
+    MAXCOMPONENT_LIGHTMAP_ENCODING = 624,
+    BYTEPROP_SERIALIZE_ENUM = 633,
+    PROPERTYTAG_BOOL_OPTIMIZATION = 673,
+    ADDED_CACHED_IPHONE_DATA = 674,
+    OVERWRITE_VERTEX_COLORS_MEM_OPTIMIZED = 678,
+    APEX_CLOTHING = 680,
+    REMOVED_SHADOW_VOLUMES = 686,
+    REDUCED_PROBEMASK_REMOVED_IGNOREMASK = 691,
+    ADDED_EXTRA_SKELMESH_VERTEX_INFLUENCE_CUSTOM_MAPPING = 694,
+    ADDED_CHUNKS_SECTIONS_VERTEX_INFLUENCE = 700,
+    ADDED_REQUIRED_BONES_VERTEX_INFLUENCE = 708,
+    ADDED_MULTIPLE_UVS_TO_SKELETAL_MESH = 709,
+    ADDED_SKELETAL_MESH_VERTEX_COLORS = 710,
+    ADDED_USAGE_VERTEX_INFLUENCE = 715,
+    ADDED_SCALES2 = 759,
+    OPTIMIZED_ANIMSEQ = 761,
+    TEXTURE_PREALLOCATION = 767,
+    COMPACTKDOPSTATICMESH = 770,
+    FIXCLAMP_NON_TONEMAP = 775,
+    DYNAMICTEXTUREINSTANCES = 797,
+    PRESERVE_SMC_VERT_COLORS = 801,
+    KEEP_STATIC_MESH_DEGENERATES = 804,
+    DWORD_SKELETAL_MESH_INDICES = 806,
+    DWORD_SKELETAL_MESH_INDICES_FIXUP = 808,
+    DEPRECATE_DOUBLY_SERIALISED_SMC = 820,
+    STATIC_MESH_SOURCE_DATA_COPY = 823,
+    STORE_MESH_OPTIMIZATION_SETTINGS = 829,
+    SKELETAL_MESH_SIMPLIFICATION = 834,
+    CRACK_FREE_DISPLACEMENT_SUPPORT = 841,
+    WIIU_COMPRESSED_SOUNDS = 845,
+    INSTANCED_STATIC_MESH_PER_LOD_STATIC_LIGHTING = 848,
+    IPHONE_COMPRESSED_SOUNDS = 851,
+    FLASH_MERGE_TO_MAIN = 854,
+    VERSION_NUMBER_FIX_FOR_FLASH_TEXTURES = 857,
+    TAG_MESH_PROXIES = 859,
+    ADDED_EXTRA_MESH_OPTIMIZATION_SETTINGS = 863,
+    ANDROID_ETC_SEPARATED = 864,
+    LegacyUE3Version = ANDROID_ETC_SEPARATED,
+    AUTOMATIC_VERSION = 867,
+};
+
 enum class EUnrealEngineObjectUE4Version : std::int32_t {
     OLDEST_LOADABLE_PACKAGE = 214,
     BLUEPRINT_VARS_NOT_READ_ONLY,
@@ -633,9 +754,14 @@ enum class EUnrealEngineObjectUE5Version : std::int32_t {
     AUTOMATIC_VERSION = AUTOMATIC_VERSION_PLUS_ONE - 1,
 };
 
+//! A UE4 or UE5 package counts as the last UE3 version, as CUE4Parse does, so UE3 checks pass for it.
 struct FPackageFileVersion {
     std::int32_t fileVersionUE4 = 0;
     std::int32_t fileVersionUE5 = 0;
+    std::int32_t fileVersionUE3 = static_cast<std::int32_t>(EUnrealEngineObjectUE3Version::LegacyUE3Version);
+
+    constexpr auto operator<=>(EUnrealEngineObjectUE3Version version) const { return fileVersionUE3 <=> static_cast<std::int32_t>(version); }
+    constexpr bool operator==(EUnrealEngineObjectUE3Version version) const { return fileVersionUE3 == static_cast<std::int32_t>(version); }
 
     constexpr auto operator<=>(EUnrealEngineObjectUE4Version version) const { return fileVersionUE4 <=> static_cast<std::int32_t>(version); }
     constexpr auto operator<=>(EUnrealEngineObjectUE5Version version) const { return fileVersionUE5 <=> static_cast<std::int32_t>(version); }
@@ -646,6 +772,13 @@ struct FPackageFileVersion {
 
 constexpr FPackageFileVersion getEnginePackageFileVersion(const EGame game) {
     constexpr std::int32_t latestUE4 = static_cast<std::int32_t>(EUnrealEngineObjectUE4Version::AUTOMATIC_VERSION);
+    if (game < EGame::GAME_UE4_0) {
+        if (game == EGame::GAME_DirtyBomb)
+            return FPackageFileVersion{0, 0, 840};
+        if (game == EGame::GAME_LifeIsStrange)
+            return FPackageFileVersion{0, 0, 832};
+        return FPackageFileVersion{0, 0, static_cast<std::int32_t>(EUnrealEngineObjectUE3Version::AUTOMATIC_VERSION)};
+    }
     if (game >= EGame::GAME_UE5_0) {
         using V = EUnrealEngineObjectUE5Version;
         const auto ue5 = [](V version) { return FPackageFileVersion{latestUE4, static_cast<std::int32_t>(version)}; };
@@ -998,7 +1131,7 @@ inline std::optional<EGame> parseGame(const std::string_view text) {
     if (majorError != std::errc() || afterMajor == end || *afterMajor != '.')
         return std::nullopt;
     const auto [afterMinor, minorError] = std::from_chars(afterMajor + 1, end, minor);
-    if (minorError != std::errc() || (afterMinor != end && *afterMinor != '.') || major < 4 || major > 5 || minor > 0xff)
+    if (minorError != std::errc() || (afterMinor != end && *afterMinor != '.') || major < 3 || major > 5 || minor > 0xff)
         return std::nullopt;
     const auto game = static_cast<EGame>((major << 24) + (minor << 16));
     if (std::ranges::find(gamePresets, game, &GamePreset::game) == gamePresets.end())

@@ -216,6 +216,11 @@ std::string_view guessSetStructType(EGame game, std::string_view propertyName) {
     return {};
 }
 
+//! UE3 Actor.uc: var const array<ActorComponent> Components.
+bool isLegacyObjectArray(std::string_view propertyName) {
+    return propertyName == "Components";
+}
+
 std::string_view guessArrayStructType(EGame game, std::string_view propertyName, int elementSize) {
     return game == EGame::GAME_DaysGone ? guessDaysGoneArrayStruct(propertyName, elementSize) : std::string_view();
 }

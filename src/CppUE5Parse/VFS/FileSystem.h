@@ -21,7 +21,7 @@
 
 namespace ue5parse {
 
-enum class ArchiveKind : std::uint8_t { IoStore, Pak, Mog };
+enum class ArchiveKind : std::uint8_t { IoStore, Pak, Mog, Loose };
 
 struct ArchiveProblem {
     std::string_view name;
@@ -57,6 +57,7 @@ struct MountedArchive {
     std::unique_ptr<IoStoreContainer> ioStore;
     std::unique_ptr<PakFile> pak;
     std::unique_ptr<MogArchive> mog;
+    std::vector<std::unique_ptr<FileSource>> looseFiles;
     DirectoryTree tree;
 };
 
@@ -68,6 +69,7 @@ struct ArchiveSet {
     std::vector<MountedArchive> archives;
 };
 
+//! A UE3 game has no archives: its loose files, as .upk and .tfc files, mount as one archive.
 Result<ArchiveSet> readArchives(std::vector<std::unique_ptr<FileSource>> sources, std::unique_ptr<Decryptor> decryptor, std::unique_ptr<Codecs> codecs,
                                 EGame game, std::stop_token stop = {});
 

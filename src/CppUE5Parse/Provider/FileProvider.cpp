@@ -58,6 +58,7 @@ struct FileProvider::Cache {
     std::vector<std::string> legacyNames;
     ankerl::unordered_dense::map<std::uint64_t, std::uint32_t, IdHash> legacyById;
     std::unique_ptr<PackageSlot[]> legacyPackages;
+    ankerl::unordered_dense::map<std::uint64_t, FileEntry, IdHash> textureFileCaches;
     std::mutex registriesMutex;
     ankerl::unordered_dense::map<std::string, std::unique_ptr<RegistrySlot>> registries;
 };
@@ -117,10 +118,16 @@ Result<const Package*> FileProvider::loadPackage(FPackageId id, std::stop_token 
 void FileProvider::indexLegacyPackages() const {
     tbb::collaborative_call_once(cache->legacyOnce, [&] {
         std::vector<char> buffer(4096);
+        bool unreal3 = game.game < EGame::GAME_UE4_0;
         for (const FileEntry& file : game.files.getFiles()) {
-            if (!isPackageFileName(game.files.getFileName(file)))
+            if (!unreal3 && !isPackageFileName(game.files.getFileName(file)))
                 continue;
-            std::optional<std::string> name = getLegacyPackageName(game.files.writePath(file, buffer));
+            std::optional<std::string> cacheName = unreal3 ? getUE3TextureFileCacheName(game.files.getFileName(file)) : std::nullopt;
+            if (cacheName) {
+                cache->textureFileCaches.try_emplace(FPackageId::fromName(*cacheName).value, file);
+                continue;
+            }
+            std::optional<std::string> name = unreal3 ? getUE3PackageName(game.files.getFileName(file)) : getLegacyPackageName(game.files.writePath(file, buffer));
             if (!name)
                 continue;
             auto [found, inserted] = cache->legacyById.try_emplace(FPackageId::fromName(*name).value, static_cast<std::uint32_t>(cache->legacyFiles.size()));
@@ -131,6 +138,14 @@ void FileProvider::indexLegacyPackages() const {
         }
         cache->legacyPackages = std::make_unique<PackageSlot[]>(cache->legacyFiles.size());
     });
+}
+
+std::optional<FileEntry> FileProvider::findTextureFileCache(std::string_view name) const {
+    indexLegacyPackages();
+    auto found = cache->textureFileCaches.find(FPackageId::fromName(name).value);
+    if (found == cache->textureFileCaches.end())
+        return std::nullopt;
+    return found->second;
 }
 
 Result<const Package*> FileProvider::loadLegacyPackage(FPackageId id, std::stop_token stop) const {
@@ -152,6 +167,12 @@ Result<std::unique_ptr<Package>> FileProvider::readLegacyPackage(std::uint32_t i
     Result<void> read = game.files.readFile(file, 0, bytes, stop);
     if (!read)
         return std::unexpected(read.error());
+    if (game.game < EGame::GAME_UE4_0) {
+        Result<LegacyPackageHeader> header = parseUE3PackageHeader(bytes, cache->legacyNames[index], game.game, game.files.getCodecs());
+        if (!header)
+            return std::unexpected(header.error());
+        return std::make_unique<LegacyPackage>(*this, LegacyPackageFiles{file}, size, std::move(*header));
+    }
     std::vector<char> buffer(4096);
     const std::string_view path = game.files.writePath(file, buffer);
     std::optional<AceCombat7Stream> aceCombat7;

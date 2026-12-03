@@ -11,6 +11,7 @@ struct FTexture2DMipMap {
     int32 SizeZ = 1;
 
     void Serialize(FArchive& Ar, bool bSerializeMipData);
+    void SerializeLegacy(FArchive& Ar, FName TextureFileCacheName);
 };
 
 }

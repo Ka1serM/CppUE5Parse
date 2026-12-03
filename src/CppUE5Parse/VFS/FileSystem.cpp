@@ -1056,6 +1056,23 @@ Result<MountedArchive> mountPak(std::unique_ptr<FileSource>& source, MountInput&
     return archive;
 }
 
+Result<MountedArchive> mountLooseFiles(std::vector<std::unique_ptr<FileSource>>& sources) {
+    MountedArchive archive;
+    archive.storage = std::make_unique<Arena>();
+    archive.name = "Loose files";
+    archive.kind = ArchiveKind::Loose;
+    DirectoryBuilder builder(archive.tree, *archive.storage);
+    for (std::unique_ptr<FileSource>& source : sources) {
+        if (source == nullptr)
+            continue;
+        Result<void> added = builder.addFile(0, source->getName(), static_cast<std::uint32_t>(archive.looseFiles.size()));
+        if (!added)
+            return std::unexpected(added.error());
+        archive.looseFiles.push_back(std::move(source));
+    }
+    return archive;
+}
+
 }
 
 namespace {
@@ -1170,6 +1187,15 @@ Result<ArchiveSet> readArchives(std::vector<std::unique_ptr<FileSource>> sources
             file.archive = archiveIndex;
         set.archives.push_back(std::move(*result));
     }
+    if (game >= EGame::GAME_UE4_0)
+        return set;
+    Result<MountedArchive> loose = mountLooseFiles(sources);
+    if (!loose)
+        return std::unexpected(loose.error());
+    std::uint32_t archiveIndex = static_cast<std::uint32_t>(set.archives.size());
+    for (FileEntry& file : loose->tree.files)
+        file.archive = archiveIndex;
+    set.archives.push_back(std::move(*loose));
     return set;
 }
 
@@ -1381,6 +1407,8 @@ std::uint64_t FileSystem::getFileSize(const FileEntry& file) const {
     const MountedArchive& archive = set.archives[file.archive];
     if (archive.mog != nullptr)
         return archive.mog->getFileSize(file.chunk);
+    if (archive.kind == ArchiveKind::Loose)
+        return archive.looseFiles[file.chunk]->getSize();
     if (archive.pak != nullptr)
         return archive.pak->getFileSize(file.chunk, archive.tree.getFileName(file.name));
     return archive.ioStore->getChunkSize(file.chunk);
@@ -1390,6 +1418,11 @@ Result<void> FileSystem::readFile(const FileEntry& file, std::uint64_t offset, s
     const MountedArchive& archive = set.archives[file.archive];
     if (archive.mog != nullptr)
         return archive.mog->read(file.chunk, offset, output, stop);
+    if (archive.kind == ArchiveKind::Loose) {
+        if (stop.stop_requested())
+            return fail(ErrorCode::Cancelled, "FileSystem.readFile");
+        return archive.looseFiles[file.chunk]->read(offset, output);
+    }
     if (archive.pak != nullptr)
         return archive.pak->read(file.chunk, offset, output, stop, archive.tree.getFileName(file.name));
     return archive.ioStore->read(file.chunk, offset, output, stop);

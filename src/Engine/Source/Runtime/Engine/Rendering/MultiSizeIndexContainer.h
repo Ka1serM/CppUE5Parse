@@ -7,6 +7,7 @@ namespace ue5parse::runtime {
 class FMultiSizeIndexContainer {
 public:
     void Serialize(FArchive& Ar);
+    void SerializeUE3(FArchive& Ar);
     void Init(TArray<uint32>&& InIndices, uint8 InDataTypeSize) {
         DataTypeSize = InDataTypeSize;
         Indices = std::move(InIndices);
@@ -17,6 +18,8 @@ public:
     TArray<uint32>& GetIndices() { return Indices; }
 
 private:
+    void SerializeIndices(FArchive& Ar);
+
     uint8 DataTypeSize = 2;
     TArray<uint32> Indices;
 };

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "Engine/Source/Runtime/CoreUObject/UObject/Field.h"
+#include "Engine/Source/Runtime/CoreUObject/UObject/PropertyAccess.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/PropertyTag.h"
 
 namespace ue5parse::runtime {
@@ -64,6 +65,17 @@ struct FLoadedPropertyValue {
 FLoadedPropertyValue FindLoadedPropertyValue(FArchive& Ar, const UStruct* Struct, const void* Container, FName Name);
 bool GetLoadedBoolPropertyValue(FArchive& Ar, const UObject* Object, FName Name);
 uint8 GetLoadedBytePropertyValue(FArchive& Ar, const UObject* Object, FName Name);
+int32 GetLoadedIntPropertyValue(FArchive& Ar, const UObject* Object, FName Name);
+FName GetLoadedNamePropertyValue(FArchive& Ar, const UObject* Object, FName Name);
 UObject* GetLoadedObjectPropertyValue(FArchive& Ar, const UObject* Object, FName Name);
+TArray<UObject*> GetLoadedObjectArrayPropertyValue(FArchive& Ar, const UObject* Object, FName Name);
+float GetLoadedFloatPropertyValue(FArchive& Ar, const UObject* Object, FName Name, float Default);
+const void* FindLoadedStructPropertyValue(FArchive& Ar, const UObject* Object, FName Name, const UScriptStruct* Struct);
+
+template <class T>
+T GetLoadedStructPropertyValue(FArchive& Ar, const UObject* Object, FName Name, const T& Default) {
+    const void* Value = FindLoadedStructPropertyValue(Ar, Object, Name, TBaseStructure<T>::Get());
+    return Value != nullptr ? *static_cast<const T*>(Value) : Default;
+}
 
 }

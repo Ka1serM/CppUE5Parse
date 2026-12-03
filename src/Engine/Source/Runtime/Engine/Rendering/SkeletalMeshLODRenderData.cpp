@@ -303,12 +303,198 @@ void SkipHalfEdgeBuffer(FArchive& Ar) {
     SkipArray(Ar, 4);
 }
 
+
+struct FGPUSkinVertexLayout {
+    uint32 NumTexCoords = 1;
+    bool bUseFullPrecisionUVs = false;
+    int32 NumInfluences = 0;
+    bool bPositionFirst = false;
+    bool bHasBinormal = false;
+
+    int32 GetSize() const {
+        return (bHasBinormal ? 12 : 8) + NumInfluences * 2 + 12 + static_cast<int32>(NumTexCoords) * (bUseFullPrecisionUVs ? 8 : 4);
+    }
+};
+
+void SerializeGPUSkinVertices(FArchive& Ar, const FGPUSkinVertexLayout& Layout, FStaticMeshVertexBuffers& VertexBuffers, FSkinWeightVertexBuffer& SkinWeights) {
+    const int32 ElementSize = Layout.GetSize();
+    const int32 NumInfluences = Layout.NumInfluences;
+    const uint32 NumTexCoords = Layout.NumTexCoords;
+    int32 SerializedElementSize = 0;
+    Ar << SerializedElementSize;
+    const int32 Count = Ar.ReadCount(ElementSize);
+    if (Ar.IsError())
+        return;
+    if (Count > 0 && SerializedElementSize != ElementSize) {
+        Ar.SetError(ErrorCode::InvalidData, "FSkeletalMeshVertexBuffer.ElementSize");
+        return;
+    }
+    TArray<FVector3f> Positions;
+    TArray<FMeshTangents> Tangents;
+    TArray<FVector2f> TexCoords;
+    TArray<uint16> BoneIndices;
+    TArray<uint16> BoneWeights;
+    Positions.Empty(Count);
+    Tangents.Empty(Count);
+    TexCoords.Empty(Count * static_cast<int32>(NumTexCoords));
+    BoneIndices.Empty(Count * NumInfluences);
+    BoneWeights.Empty(Count * NumInfluences);
+    for (int32 Vertex = 0; Vertex < Count && !Ar.IsError(); Vertex++) {
+        FVector3f Position;
+        if (Layout.bPositionFirst)
+            Ar << Position;
+        FPackedNormal TangentX, TangentZ;
+        Ar << TangentX.Packed;
+        if (Layout.bHasBinormal)
+            Ar.SkipBytes(sizeof(uint32));
+        Ar << TangentZ.Packed;
+        Tangents.Add(FMeshTangents{TangentX.ToFVector4f(), TangentZ.ToFVector4f()});
+        for (int32 Slot = 0; Slot < NumInfluences; Slot++) {
+            uint8 Bone = 0;
+            Ar << Bone;
+            BoneIndices.Add(Bone);
+        }
+        for (int32 Slot = 0; Slot < NumInfluences; Slot++) {
+            uint8 Weight = 0;
+            Ar << Weight;
+            BoneWeights.Add(Weight);
+        }
+        if (!Layout.bPositionFirst)
+            Ar << Position;
+        Positions.Add(Position);
+        for (uint32 Channel = 0; Channel < NumTexCoords; Channel++) {
+            FVector2f UV;
+            if (Layout.bUseFullPrecisionUVs) {
+                Ar << UV.X << UV.Y;
+            } else {
+                uint16 U = 0, V = 0;
+                Ar << U << V;
+                UV = FVector2f(HalfToFloat(U), HalfToFloat(V));
+            }
+            TexCoords.Add(UV);
+        }
+    }
+    VertexBuffers.PositionVertexBuffer.Init(std::move(Positions));
+    VertexBuffers.StaticMeshVertexBuffer.Init(std::move(Tangents), std::move(TexCoords), NumTexCoords, Layout.bUseFullPrecisionUVs);
+    if (NumInfluences > 0)
+        SkinWeights.Init(std::move(BoneIndices), std::move(BoneWeights), static_cast<uint32>(NumInfluences), static_cast<uint32>(Count));
+}
+
+
+using UE3 = EUnrealEngineObjectUE3Version;
+
+void SerializeUE3Section(FArchive& Ar, FSkelMeshRenderSection& Section, uint16& ChunkIndex) {
+    int16 MaterialIndex = 0;
+    int32 BaseIndex = 0;
+    Ar << MaterialIndex << ChunkIndex << BaseIndex;
+    Section.MaterialIndex = static_cast<uint16>(MaterialIndex);
+    Section.BaseIndex = static_cast<uint32>(BaseIndex);
+    if (Ar.UEVer() >= UE3::DWORD_SKELETAL_MESH_INDICES) {
+        int32 NumTriangles = 0;
+        Ar << NumTriangles;
+        Section.NumTriangles = static_cast<uint32>(NumTriangles);
+    } else {
+        uint16 NumTriangles = 0;
+        Ar << NumTriangles;
+        Section.NumTriangles = NumTriangles;
+    }
+    if (Ar.UEVer() >= UE3::SKELETAL_MESH_SORTING_OPTIONS)
+        Ar.SkipBytes(1);
+    const FLinkerLoad* Linker = Ar.GetLinker();
+    if (Ar.GetGame() != EGame::GAME_LifeIsStrange || !Linker || Linker->GetPackage().getLicenseeVersion() < 17)
+        return;
+    uint8 bHasData = 0;
+    Ar << bHasData;
+    if (bHasData != 0)
+        SkipArray(Ar, 1);
+}
+
+int32 GetUE3ChunkVertexSize(const FArchive& Ar, int32 InfluenceSize) {
+    const int32 NumUVs = Ar.UEVer() >= UE3::ADDED_MULTIPLE_UVS_TO_SKELETAL_MESH ? 4 : 1;
+    const int32 ColorSize = Ar.UEVer() >= UE3::ADDED_SKELETAL_MESH_VERTEX_COLORS ? 4 : 0;
+    return 12 + 12 + 8 * NumUVs + ColorSize + InfluenceSize;
+}
+
+void SerializeUE3Chunk(FArchive& Ar, FSkelMeshRenderSection& Section) {
+    int32 BaseVertexIndex = 0;
+    Ar << BaseVertexIndex;
+    SkipArray(Ar, GetUE3ChunkVertexSize(Ar, 1));
+    SkipArray(Ar, GetUE3ChunkVertexSize(Ar, 8));
+    int32 NumRigidVertices = 0, NumSoftVertices = 0, MaxBoneInfluences = 0;
+    Ar << Section.BoneMap << NumRigidVertices << NumSoftVertices << MaxBoneInfluences;
+    Section.BaseVertexIndex = static_cast<uint32>(BaseVertexIndex);
+    Section.NumVertices = static_cast<uint32>(NumRigidVertices + NumSoftVertices);
+    Section.MaxBoneInfluences = MaxBoneInfluences;
+}
+
+void SkipUE3Sections(FArchive& Ar) {
+    const int32 Count = Ar.ReadCount(12);
+    for (int32 i = 0; i < Count && !Ar.IsError(); i++) {
+        FSkelMeshRenderSection Section;
+        uint16 ChunkIndex = 0;
+        SerializeUE3Section(Ar, Section, ChunkIndex);
+    }
+}
+
+void SkipUE3Chunks(FArchive& Ar) {
+    const int32 Count = Ar.ReadCount(32);
+    for (int32 i = 0; i < Count && !Ar.IsError(); i++) {
+        FSkelMeshRenderSection Section;
+        SerializeUE3Chunk(Ar, Section);
+    }
+}
+
+void SkipUE3InfluenceMapping(FArchive& Ar, int32 IndexSize) {
+    const int32 Count = Ar.ReadCount(12);
+    for (int32 i = 0; i < Count && !Ar.IsError(); i++) {
+        Ar.SkipBytes(8);
+        SkipArray(Ar, IndexSize);
+    }
+}
+
+void SkipUE3VertexInfluences(FArchive& Ar) {
+    const int32 Count = Ar.ReadCount(4);
+    for (int32 i = 0; i < Count && !Ar.IsError(); i++) {
+        SkipArray(Ar, 8);
+        if (Ar.UEVer() >= UE3::ADDED_EXTRA_SKELMESH_VERTEX_INFLUENCE_MAPPING) {
+            if (Ar.UEVer() >= UE3::DWORD_SKELETAL_MESH_INDICES_FIXUP) {
+                SkipUE3InfluenceMapping(Ar, 4);
+            } else {
+                if (Ar.UEVer() >= UE3::DWORD_SKELETAL_MESH_INDICES)
+                    Ar.SkipBytes(1);
+                SkipUE3InfluenceMapping(Ar, 2);
+            }
+        }
+        if (Ar.UEVer() >= UE3::ADDED_CHUNKS_SECTIONS_VERTEX_INFLUENCE) {
+            SkipUE3Sections(Ar);
+            SkipUE3Chunks(Ar);
+        }
+        if (Ar.UEVer() >= UE3::ADDED_REQUIRED_BONES_VERTEX_INFLUENCE)
+            SkipArray(Ar, 1);
+        if (Ar.UEVer() >= UE3::ADDED_USAGE_VERTEX_INFLUENCE)
+            Ar.SkipBytes(1);
+    }
+}
+
 }
 
 void FMultiSizeIndexContainer::Serialize(FArchive& Ar) {
     Ar << DataTypeSize;
     if (Ar.GetGame() == EGame::GAME_OutlastTrials)
         Ar.SkipBytes(4);
+    SerializeIndices(Ar);
+}
+
+void FMultiSizeIndexContainer::SerializeUE3(FArchive& Ar) {
+    DataTypeSize = 2;
+    if (Ar.UEVer() >= EUnrealEngineObjectUE3Version::DWORD_SKELETAL_MESH_INDICES) {
+        uint32 bOldNeedsCPUAccess = 0;
+        Ar << bOldNeedsCPUAccess << DataTypeSize;
+    }
+    SerializeIndices(Ar);
+}
+
+void FMultiSizeIndexContainer::SerializeIndices(FArchive& Ar) {
     int32 ElementSize = 0;
     Ar << ElementSize;
     const int32 Count = Ar.ReadCount(DataTypeSize == 4 ? 4 : 2);
@@ -796,9 +982,8 @@ void FSkeletalMeshLODRenderData::SerializeAvailabilityInfo(FArchive& Ar, bool bA
 
 void FSkeletalMeshLODRenderData::SerializeGPUSkinVertexBuffer(FArchive& Ar) {
     FStripDataFlags StripFlags(Ar, EUnrealEngineObjectUE4Version::STATIC_SKELETAL_MESH_SERIALIZATION_FIX);
-    uint32 NumTexCoords = 0;
-    bool bUseFullPrecisionUVs = false;
-    Ar << NumTexCoords << bUseFullPrecisionUVs;
+    FGPUSkinVertexLayout Layout;
+    Ar << Layout.NumTexCoords << Layout.bUseFullPrecisionUVs;
     //! Before UE 4.15 the GPU skin vertices hold the bone influences.
     const bool bInlineInfluences = !HasSeparateSkinWeightBuffer(Ar);
     bool bExtraBoneInfluences = false;
@@ -808,65 +993,35 @@ void FSkeletalMeshLODRenderData::SerializeGPUSkinVertexBuffer(FArchive& Ar) {
     Ar << MeshExtension << MeshOrigin;
     if (Ar.IsError() || StripFlags.IsAudioVisualDataStripped())
         return;
-    if (NumTexCoords == 0 || NumTexCoords > 8) {
+    if (Layout.NumTexCoords == 0 || Layout.NumTexCoords > 8) {
         Ar.SetError(ErrorCode::InvalidData, "FSkeletalMeshVertexBuffer.NumTexCoords");
         return;
     }
-    const int32 NumInfluences = bInlineInfluences ? (bExtraBoneInfluences ? 8 : 4) : 0;
-    const int32 UVSize = bUseFullPrecisionUVs ? 8 : 4;
-    const int32 ElementSize = 4 + 4 + NumInfluences * 2 + 12 + static_cast<int32>(NumTexCoords) * UVSize;
-    int32 SerializedElementSize = 0;
-    Ar << SerializedElementSize;
-    const int32 Count = Ar.ReadCount(ElementSize);
+    Layout.NumInfluences = bInlineInfluences ? (bExtraBoneInfluences ? 8 : 4) : 0;
+    SerializeGPUSkinVertices(Ar, Layout, StaticVertexBuffers, SkinWeightVertexBuffer);
+}
+
+void FSkeletalMeshLODRenderData::SerializeUE3GPUSkinVertexBuffer(FArchive& Ar) {
+    FGPUSkinVertexLayout Layout;
+    if (Ar.UEVer() >= EUnrealEngineObjectUE3Version::ADDED_MULTIPLE_UVS_TO_SKELETAL_MESH)
+        Ar << Layout.NumTexCoords;
+    Ar << Layout.bUseFullPrecisionUVs;
+    Layout.NumInfluences = 4;
+    Layout.bPositionFirst = Ar.UEVer() < EUnrealEngineObjectUE3Version::SKELETAL_MESH_SUPPORT_PACKED_POSITION;
+    Layout.bHasBinormal = Ar.UEVer() < EUnrealEngineObjectUE3Version::SKELETAL_MESH_REMOVE_BINORMAL_TANGENT_VECTOR;
+    if (!Layout.bPositionFirst) {
+        bool bUsePackedPosition = false;
+        FVector3f MeshExtension, MeshOrigin;
+        Ar << bUsePackedPosition << MeshExtension << MeshOrigin;
+    }
     if (Ar.IsError())
         return;
-    if (Count > 0 && SerializedElementSize != ElementSize) {
-        Ar.SetError(ErrorCode::InvalidData, "FSkeletalMeshVertexBuffer.ElementSize");
+    if (Layout.NumTexCoords == 0 || Layout.NumTexCoords > 4) {
+        Ar.SetError(ErrorCode::InvalidData, "FSkeletalMeshVertexBuffer.NumTexCoords");
         return;
     }
-    TArray<FVector3f> Positions;
-    TArray<FMeshTangents> Tangents;
-    TArray<FVector2f> TexCoords;
-    TArray<uint16> BoneIndices;
-    TArray<uint16> BoneWeights;
-    Positions.Empty(Count);
-    Tangents.Empty(Count);
-    TexCoords.Empty(Count * static_cast<int32>(NumTexCoords));
-    BoneIndices.Empty(Count * NumInfluences);
-    BoneWeights.Empty(Count * NumInfluences);
-    for (int32 Vertex = 0; Vertex < Count && !Ar.IsError(); Vertex++) {
-        FPackedNormal TangentX, TangentZ;
-        Ar << TangentX.Packed << TangentZ.Packed;
-        Tangents.Add(FMeshTangents{TangentX.ToFVector4f(), TangentZ.ToFVector4f()});
-        for (int32 Slot = 0; Slot < NumInfluences; Slot++) {
-            uint8 Bone = 0;
-            Ar << Bone;
-            BoneIndices.Add(Bone);
-        }
-        for (int32 Slot = 0; Slot < NumInfluences; Slot++) {
-            uint8 Weight = 0;
-            Ar << Weight;
-            BoneWeights.Add(Weight);
-        }
-        FVector3f Position;
-        Ar << Position;
-        Positions.Add(Position);
-        for (uint32 Channel = 0; Channel < NumTexCoords; Channel++) {
-            FVector2f UV;
-            if (bUseFullPrecisionUVs) {
-                Ar << UV.X << UV.Y;
-            } else {
-                uint16 U = 0, V = 0;
-                Ar << U << V;
-                UV = FVector2f(HalfToFloat(U), HalfToFloat(V));
-            }
-            TexCoords.Add(UV);
-        }
-    }
-    StaticVertexBuffers.PositionVertexBuffer.Init(std::move(Positions));
-    StaticVertexBuffers.StaticMeshVertexBuffer.Init(std::move(Tangents), std::move(TexCoords), NumTexCoords, bUseFullPrecisionUVs);
-    if (bInlineInfluences)
-        SkinWeightVertexBuffer.Init(std::move(BoneIndices), std::move(BoneWeights), static_cast<uint32>(NumInfluences), static_cast<uint32>(Count));
+    //! UE3 on PC ignores bUsePackedPosition and stores full precision positions.
+    SerializeGPUSkinVertices(Ar, Layout, StaticVertexBuffers, SkinWeightVertexBuffer);
 }
 
 void FSkeletalMeshLODRenderData::SerializeStaticLODModel(FArchive& Ar, bool bHasVertexColors) {
@@ -992,7 +1147,68 @@ void FSkeletalMeshLODRenderData::SerializeLegacy(FArchive& Ar, bool bHasVertexCo
     bHasBuffers = !Ar.IsError();
 }
 
+void FSkeletalMeshLODRenderData::SerializeUE3StaticLODModel(FArchive& Ar, bool bHasVertexColors) {
+    const int32 SectionCount = Ar.ReadCount(12);
+    RenderSections.Empty(SectionCount);
+    TArray<uint16> ChunkIndices;
+    for (int32 i = 0; i < SectionCount && !Ar.IsError(); i++)
+        SerializeUE3Section(Ar, RenderSections[RenderSections.AddDefaulted()], ChunkIndices[ChunkIndices.AddDefaulted()]);
+    MultiSizeIndexContainer.SerializeUE3(Ar);
+    if (Ar.UEVer() < UE3::REMOVED_SHADOW_VOLUMES)
+        SkipArray(Ar, 2);
+    Ar << ActiveBoneIndices;
+    if (Ar.UEVer() < UE3::REMOVED_SHADOW_VOLUMES)
+        SkipArray(Ar, 1);
+    const int32 ChunkCount = Ar.ReadCount(32);
+    TArray<FSkelMeshRenderSection> Chunks;
+    Chunks.Empty(ChunkCount);
+    for (int32 i = 0; i < ChunkCount && !Ar.IsError(); i++)
+        SerializeUE3Chunk(Ar, Chunks[Chunks.AddDefaulted()]);
+    if (Ar.IsError())
+        return;
+    //! UE3 sections point at their chunk, which holds the vertex range and the bone map.
+    for (int32 i = 0; i < RenderSections.Num(); i++) {
+        if (ChunkIndices[i] >= Chunks.Num()) {
+            Ar.SetError(ErrorCode::InvalidData, "FSkelMeshSection.ChunkIndex");
+            return;
+        }
+        const FSkelMeshRenderSection& Chunk = Chunks[ChunkIndices[i]];
+        FSkelMeshRenderSection& Section = RenderSections[i];
+        Section.BaseVertexIndex = Chunk.BaseVertexIndex;
+        Section.BoneMap = Chunk.BoneMap;
+        Section.NumVertices = Chunk.NumVertices;
+        Section.MaxBoneInfluences = Chunk.MaxBoneInfluences;
+    }
+    uint32 Size = 0, NumVertices = 0;
+    Ar << Size << NumVertices;
+    if (Ar.UEVer() < UE3::REMOVED_SHADOW_VOLUMES)
+        SkipArray(Ar, 16);
+    TArray<uint8> RequiredBoneBytes;
+    Ar << RequiredBoneBytes;
+    RequiredBones.Empty(RequiredBoneBytes.Num());
+    for (const uint8 Bone : RequiredBoneBytes)
+        RequiredBones.Add(Bone);
+    FByteBulkData RawPointIndices;
+    RawPointIndices.Serialize(Ar);
+    if (Ar.UEVer() >= UE3::ADDED_MULTIPLE_UVS_TO_SKELETAL_MESH) {
+        uint32 NumTexCoords = 0;
+        Ar << NumTexCoords;
+    }
+    SerializeUE3GPUSkinVertexBuffer(Ar);
+    if (Ar.UEVer() >= UE3::ADDED_SKELETAL_MESH_VERTEX_COLORS && bHasVertexColors)
+        SerializeLegacyColorBuffer(Ar, StaticVertexBuffers.ColorVertexBuffer);
+    if (Ar.UEVer() >= UE3::ADDED_EXTRA_SKELMESH_VERTEX_INFLUENCES)
+        SkipUE3VertexInfluences(Ar);
+    if (Ar.UEVer() >= UE3::CRACK_FREE_DISPLACEMENT_SUPPORT)
+        FMultiSizeIndexContainer().SerializeUE3(Ar);
+    bHasBuffers = !Ar.IsError();
+}
+
 void FSkeletalMeshLODRenderData::Serialize(FArchive& Ar, bool bHasVertexColors, uint8 NumVertexColorChannels) {
+    if (Ar.GetGame() < EGame::GAME_UE4_0) {
+        SerializeUE3StaticLODModel(Ar, bHasVertexColors);
+        return;
+    }
     //! UE 4.19 replaces FStaticLODModel with FSkeletalMeshLODRenderData.
     if (Ar.GetGame() < EGame::GAME_UE4_19) {
         SerializeStaticLODModel(Ar, bHasVertexColors);

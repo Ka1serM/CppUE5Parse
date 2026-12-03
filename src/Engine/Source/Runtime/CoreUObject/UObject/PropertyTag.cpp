@@ -78,10 +78,17 @@ void LoadPropertyTagNoFullType(FArchive& Ar, FPropertyTag& Tag) {
         }
         AddParameters({StructName});
     } else if (Tag.Type == NAME_BoolProperty) {
-        Ar << Tag.BoolVal;
+        if (Version >= EUnrealEngineObjectUE3Version::PROPERTYTAG_BOOL_OPTIMIZATION) {
+            Ar << Tag.BoolVal;
+        } else {
+            int32 Value = 0;
+            Ar << Value;
+            Tag.BoolVal = Value != 0 ? 1 : 0;
+        }
     } else if (Tag.Type == NAME_ByteProperty) {
         FName EnumName;
-        Ar << EnumName;
+        if (Version >= EUnrealEngineObjectUE3Version::BYTEPROP_SERIALIZE_ENUM)
+            Ar << EnumName;
         if (!EnumName.isNone())
             AddParameters({EnumObjectName(EnumName)});
     } else if (Tag.Type == NAME_EnumProperty) {

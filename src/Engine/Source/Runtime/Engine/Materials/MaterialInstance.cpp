@@ -78,6 +78,11 @@ void UMaterialInstance::Serialize(FArchive& Ar) {
         copyLegacyNames(TextureParameterValues);
         copyLegacyNames(FontParameterValues);
     }
+    //! UE3 writes the compiled static permutation resources after the properties, which CUE4Parse does not read either.
+    if (Ar.GetGame() < EGame::GAME_UE4_0) {
+        Ar.Seek(Ar.TotalSize());
+        return;
+    }
     bool bSavedCachedData = false;
     if (Ar.CustomVerAtLeast(FUE5MainStreamObjectVersion::GUID, FUE5MainStreamObjectVersion::MaterialSavedCachedData, EGame::GAME_UE5_0))
         Ar << bSavedCachedData;

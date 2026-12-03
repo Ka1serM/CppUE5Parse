@@ -141,7 +141,12 @@ public:
 
 private:
     void ConvertLegacyMaterials();
+    void SerializeUE3(FArchive& Ar);
+    void SerializeUE3LODs(FArchive& Ar);
+    void AssignUE3Materials(TArray<FStaticMeshSection>& Sections, const TArray<UObject*>& SectionMaterials, bool bFirstLOD);
+    int32 AddUE3Material(UMaterialInterface* Material);
     static void SkipOccluderData(FArchive& Ar);
+    static void SkipUE3SourceData(FArchive& Ar);
 
     std::unique_ptr<FStaticMeshRenderData> RenderData;
     FGuid LightingGuid;

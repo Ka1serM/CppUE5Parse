@@ -45,6 +45,7 @@ public:
     bool BoneIsChildOf(int32 ChildBoneIndex, int32 ParentBoneIndex) const;
 
     friend FArchive& operator<<(FArchive& Ar, FReferenceSkeleton& F);
+    void SerializeUE3(FArchive& Ar);
 
 private:
     void RebuildNameToIndexMap();

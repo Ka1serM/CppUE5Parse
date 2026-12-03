@@ -40,6 +40,9 @@ public:
     int32 CookedQualityIndex = INDEX_NONE;
 
     void Serialize(FArchive& Ar) override;
+
+private:
+    void SerializeLegacyEditorData(FArchive& Ar);
 };
 
 }

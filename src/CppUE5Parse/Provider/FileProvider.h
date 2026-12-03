@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stop_token>
 #include <string>
@@ -68,6 +69,7 @@ public:
     Result<const Package*> loadPackage(FPackageId id, std::stop_token stop = {}) const;
     Result<std::vector<std::byte>> readFile(std::string_view path, std::stop_token stop = {}) const;
     Result<const FAssetRegistryState*> getAssetRegistry(std::string_view path) const;
+    std::optional<FileEntry> findTextureFileCache(std::string_view name) const;
 
 private:
     struct Cache;

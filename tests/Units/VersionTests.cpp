@@ -10,6 +10,7 @@
 #include "Test.h"
 
 using ue5parse::EGame;
+using ue5parse::EUnrealEngineObjectUE3Version;
 using ue5parse::EUnrealEngineObjectUE4Version;
 using ue5parse::EUnrealEngineObjectUE5Version;
 using ue5parse::FGuid;
@@ -52,6 +53,7 @@ TEST(parseGameNamesAndVersions) {
     CHECK(parseGame("GAME_TheFinals") == EGame::GAME_TheFinals && EGame::GAME_TheFinals > EGame::GAME_UE5_7);
     CHECK(parseGame("GAME_RocketLeague") == EGame::GAME_RocketLeague);
     CHECK(parseGame("3.5") == std::nullopt);
+    CHECK(parseGame("3.0") == EGame::GAME_UE3_0);
     CHECK(parseGame("5.") == std::nullopt);
     CHECK(parseGame("5") == std::nullopt);
     CHECK(parseGame("5.3x") == std::nullopt);
@@ -118,6 +120,11 @@ TEST(gamePresetPackageVersions) {
     CHECK(getPackageFileVersion(EGame::GAME_UE4_27) == EUnrealEngineObjectUE4Version::AUTOMATIC_VERSION);
     CHECK(getPackageFileVersion(EGame::GAME_TEKKEN7) == getPackageFileVersion(EGame::GAME_UE4_14));
     CHECK(getPackageFileVersion(EGame::GAME_DeltaForce) == getPackageFileVersion(EGame::GAME_UE4_27));
+    CHECK(getPackageFileVersion(EGame::GAME_UE3_0) == EUnrealEngineObjectUE3Version::AUTOMATIC_VERSION);
+    CHECK(getPackageFileVersion(EGame::GAME_RocketLeague).fileVersionUE4 == 0);
+    CHECK(getPackageFileVersion(EGame::GAME_DirtyBomb).fileVersionUE3 == 840);
+    CHECK(getPackageFileVersion(EGame::GAME_LifeIsStrange).fileVersionUE3 == 832);
+    CHECK(getPackageFileVersion(EGame::GAME_UE4_0) == EUnrealEngineObjectUE3Version::LegacyUE3Version);
 }
 
 TEST(customGamePresets) {

@@ -1,7 +1,9 @@
+#include "CppUE5Parse/Package/Package.h"
 #include "CppUE5Parse/Provider/FileProvider.h"
 #include "Engine/Source/Runtime/Core/Serialization/Archive.h"
 #include "Engine/Source/Runtime/CoreUObject/CoreUObjectPrivate.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/Class.h"
+#include "Engine/Source/Runtime/CoreUObject/UObject/Component.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/LinkerLoad.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/Stack.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/UObjectGlobals.h"
@@ -152,10 +154,93 @@ void UObject::SerializeScriptProperties(FArchive& Ar) {
     GetClass()->SerializeTaggedProperties(Ar, reinterpret_cast<uint8*>(this));
 }
 
+namespace {
+
+void SerializeLegacyStateFrame(FArchive& Ar) {
+    using V3 = EUnrealEngineObjectUE3Version;
+    const FPackageFileVersion Version = Ar.UEVer();
+    int32 Node = 0;
+    if (Version >= V3::Release51) {
+        Ar << Node;
+        Ar.SkipBytes(sizeof(int32));
+    } else {
+        int32 OldClass = 0;
+        Ar << OldClass;
+        if (OldClass != 0)
+            Ar.SkipBytes(sizeof(int32));
+    }
+    if (Version < V3::Release52)
+        Ar.SkipBytes(sizeof(int32));
+    Ar.SkipBytes(Version < V3::REDUCED_PROBEMASK_REMOVED_IGNOREMASK ? sizeof(int64) : sizeof(int32));
+    if (Version >= V3::REDUCED_STATEFRAME_LATENTACTION_SIZE)
+        Ar.SkipBytes(sizeof(int16));
+    else if (Version >= V3::Release55)
+        Ar.SkipBytes(sizeof(int32));
+    if (Version >= V3::AddedStateStackToUStateFrame) {
+        int32 StateCount = 0;
+        Ar << StateCount;
+        Ar.SkipBytes(static_cast<int64>(StateCount) * 9);
+    }
+    if (Node != 0)
+        Ar.SkipBytes(sizeof(int32));
+}
+
+//! UE3 RF_HasStack: the export has a state frame, the execution stack of an object with state code.
+constexpr uint64 RF_LegacyHasStack = 0x0000000002000000;
+
+bool HasLegacyStateFrame(const UObject& Object) {
+    const FLinkerLoad* Linker = Object.GetLinker();
+    if (Linker == nullptr || Object.GetLinkerIndex() == INDEX_NONE)
+        return false;
+    return (Linker->GetPackage().getExport(static_cast<std::size_t>(Object.GetLinkerIndex())).legacyObjectFlags & RF_LegacyHasStack) != 0;
+}
+
+bool IsLegacyComponent(const UObject& Object) {
+    const UClass* ActorComponentClass = FindNativeClass(FName("ActorComponent"));
+    return Object.IsA(UComponent::StaticClass()) || (ActorComponentClass != nullptr && Object.IsA(ActorComponentClass));
+}
+
+//! UE3 writes the state frame, the template of a component and the net index before the tagged properties.
+void SerializeLegacyObjectHeader(const UObject& Object, FArchive& Ar) {
+    using V3 = EUnrealEngineObjectUE3Version;
+    const FPackageFileVersion Version = Ar.UEVer();
+    if (Version < V3::Release40)
+        Ar.SkipBytes(2 * sizeof(int32));
+    if (Version < V3::Release47 || HasLegacyStateFrame(Object))
+        SerializeLegacyStateFrame(Ar);
+    if (Version >= V3::REMOVE_SIZE_VJOINTPOS && IsLegacyComponent(Object)) {
+        Ar.SkipBytes(sizeof(int32));
+        if (Version < V3::FIXED_COMPONENT_TEMPLATES) {
+            FName TemplateName;
+            Ar << TemplateName;
+        }
+    }
+    if (Version >= V3::LINKERFREE_PACKAGEMAP) {
+        int32 NetIndex = 0;
+        Ar << NetIndex;
+        //! Paladins follows a net index of -1 with 8 bytes that CUE4Parse does not know.
+        if (Ar.GetGame() == EGame::GAME_Paladins && NetIndex == -1)
+            Ar.SkipBytes(8);
+    }
+}
+
+}
+
 void UObject::Serialize(FArchive& Ar) {
+    const bool bLegacy = Ar.GetGame() < EGame::GAME_UE4_0;
+    if (bLegacy)
+        SerializeLegacyObjectHeader(*this, Ar);
     SerializeScriptProperties(Ar);
     if (Ar.IsError())
         return;
+    if (bLegacy) {
+        FName LegacyName;
+        if (Ar.UEVer() < EUnrealEngineObjectUE3Version::Release57)
+            Ar << LegacyName;
+        if (Ar.UEVer() < EUnrealEngineObjectUE3Version::Release58)
+            Ar << LegacyName;
+        return;
+    }
     bool bHasGuid = false;
     Ar << bHasGuid;
     if (bHasGuid) {

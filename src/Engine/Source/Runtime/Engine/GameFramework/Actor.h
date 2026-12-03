@@ -507,6 +507,9 @@ protected:
     virtual void BeginPlay();
     void ApplySpawnTransform(const FTransform& SpawnTransform, ESpawnActorScaleMethod TransformScaleMethod);
 
+    //! The UE3 component that becomes the UE5 root component, from the scene components that the UE3 actor lists in Components.
+    virtual USceneComponent* GetLegacyRootComponent(const TArray<USceneComponent*>& LegacyComponents) const;
+
     TArray<UActorComponent*> OwnedComponents;
     //! UE 4.3 saves its transient OwnedComponents property in blueprint class default objects and skips it on load.
     UPROPERTY(Transient, DuplicateTransient)
@@ -523,6 +526,10 @@ protected:
     bool bActorWantsDestroyDuringBeginPlay = false;
     bool bRunningUserConstructionScript = false;
     double CreationTime = 0;
+
+private:
+    FTransform GetLegacyActorTransform(FArchive& Ar) const;
+    void SerializeLegacyComponents(FArchive& Ar);
 };
 
 }

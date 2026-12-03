@@ -4,6 +4,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -769,4 +770,29 @@ TEST(theiaSourceMatchesCue4Parse) {
     MemorySource metaSource("Test.ucas.meta", meta);
     CHECK(!ue5parse::openTheiaSource(std::make_unique<MemorySource>("Test.ucas", std::vector<std::byte>(100)), metaSource, EGame::GAME_ArcRaiders));
     CHECK(!ue5parse::openTheiaSource(std::make_unique<MemorySource>("Test.ucas", std::vector<std::byte>(fileSize)), metaSource, EGame::GAME_UE5_3));
+TEST(ue3GamesMountLooseFiles) {
+    auto mount = [](EGame game) {
+        std::vector<std::unique_ptr<ue5parse::FileSource>> sources;
+        sources.push_back(std::make_unique<MemorySource>("Core.u", std::vector<std::byte>{std::byte{1}, std::byte{2}}));
+        sources.push_back(std::make_unique<MemorySource>("Textures.tfc", std::vector<std::byte>{std::byte{3}}));
+        return ue5parse::readArchives(std::move(sources), nullptr, nullptr, game);
+    };
+    auto modern = mount(EGame::GAME_UE4_27);
+    REQUIRE(modern.has_value());
+    CHECK(modern->archives.empty());
+    auto set = mount(EGame::GAME_RocketLeague);
+    REQUIRE(set.has_value());
+    REQUIRE(set->archives.size() == 1);
+    CHECK(set->archives[0].kind == ue5parse::ArchiveKind::Loose);
+    ue5parse::FileSystem system(std::move(*set));
+    CHECK(system.getFiles().size() == 2);
+    std::optional<ue5parse::FileEntry> core = system.findFile("Core.u");
+    REQUIRE(core.has_value());
+    REQUIRE(system.getFileSize(*core) == 2);
+    std::array<std::byte, 2> content{};
+    REQUIRE(system.readFile(*core, 0, content).has_value());
+    CHECK(content[1] == std::byte{2});
+    std::optional<ue5parse::FileEntry> cache = system.findFile("Textures.tfc");
+    REQUIRE(cache.has_value());
+    CHECK(system.getFileSize(*cache) == 1);
 }

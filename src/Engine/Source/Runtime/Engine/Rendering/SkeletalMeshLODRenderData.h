@@ -53,6 +53,8 @@ public:
 private:
     void SerializeGPUSkinVertexBuffer(FArchive& Ar);
     void SerializeStaticLODModel(FArchive& Ar, bool bHasVertexColors);
+    void SerializeUE3GPUSkinVertexBuffer(FArchive& Ar);
+    void SerializeUE3StaticLODModel(FArchive& Ar, bool bHasVertexColors);
     void SerializeLegacy(FArchive& Ar, bool bHasVertexColors, uint8 NumVertexColorChannels);
     void SerializeCooked(FArchive& Ar, bool bHasVertexColors);
     bool HasInfinityNikkiSectionData() const;

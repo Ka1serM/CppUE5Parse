@@ -10,6 +10,8 @@
 
 namespace ue5parse::runtime {
 
+class UObject;
+
 struct FStaticMeshVertexBuffers {
     FPositionVertexBuffer PositionVertexBuffer;
     FStaticMeshVertexBuffer StaticMeshVertexBuffer;
@@ -45,6 +47,7 @@ struct FStaticMeshLODResources {
 
     void Serialize(FArchive& Ar);
     bool SerializeDeadIsland2(FArchive& Ar);
+    void SerializeUE3(FArchive& Ar, TArray<UObject*>& OutSectionMaterials);
     int32 GetNumVertices() const { return static_cast<int32>(VertexBuffers.PositionVertexBuffer.GetNumVertices()); }
     int32 GetNumTexCoords() const { return static_cast<int32>(VertexBuffers.StaticMeshVertexBuffer.GetNumTexCoords()); }
 
@@ -53,6 +56,8 @@ private:
     void SerializeStreamedBuffers(FArchive& Ar);
     void SerializeFinalFantasy7RebirthIndices(FArchive& Ar);
     void SerializeLegacyBuffers(FArchive& Ar, const FStripDataFlags& StripFlags);
+    void SerializeUE3Buffers(FArchive& Ar);
+    void SerializeUE3VertexBuffers(FArchive& Ar);
 };
 
 struct FNaniteResources {
@@ -85,7 +90,9 @@ private:
 };
 
 void SkipWeightedRandomSampler(FArchive& Ar);
+bool HasBulkSerializedElementSize(const FArchive& Ar);
 void SkipBulkSerializedArray(FArchive& Ar);
+void SkipBulkSerializedArray(FArchive& Ar, int32 ElementSize);
 void SkipDistanceField5(FArchive& Ar);
 
 }

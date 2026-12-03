@@ -29,6 +29,7 @@ struct PackageExport {
     std::int32_t superIndex = 0;
     std::int32_t templateIndex = 0;
     std::uint32_t objectFlags = 0;
+    std::uint64_t legacyObjectFlags = 0;
     std::uint64_t serialSize = 0;
     std::uint64_t dataOffset = 0;
     std::uint64_t cookedOffset = 0;
@@ -38,6 +39,7 @@ struct PackageHeader {
     std::unique_ptr<Arena> storage = std::make_unique<Arena>(4096);
     FName name;
     FPackageFileVersion fileVersion;
+    std::int32_t licenseeVersion = 0;
     std::vector<FCustomVersion> customVersions;
     bool unversionedProperties = true;
     bool unversioned = true;
@@ -59,6 +61,7 @@ public:
     const FileProvider& getProvider() const { return *provider; }
     FName getName() const { return header.name; }
     FPackageFileVersion getFileVersion() const { return header.fileVersion; }
+    std::int32_t getLicenseeVersion() const { return header.licenseeVersion; }
     std::span<const FCustomVersion> getCustomVersions() const { return header.customVersions; }
     bool hasUnversionedProperties() const { return header.unversionedProperties; }
     bool isUnversioned() const { return header.unversioned; }

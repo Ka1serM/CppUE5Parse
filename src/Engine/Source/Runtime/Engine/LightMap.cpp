@@ -5,8 +5,35 @@
 
 namespace ue5parse::runtime {
 
+namespace {
+
+//! A UE3 1D light map keeps its samples per vertex in bulk data, which UE5 components do not use.
+void SkipLegacyLightMap1D(FArchive& Ar) {
+    using V3 = EUnrealEngineObjectUE3Version;
+    constexpr int32 LegacyVectorSize = 12;
+    TArray<FGuid> LightGuids;
+    int32 Owner = 0;
+    Ar << LightGuids << Owner;
+    FByteBulkData DirectionalSamples;
+    DirectionalSamples.Serialize(Ar);
+    const bool bFourScaleVectors = Ar.UEVer() > V3::CHANGED_COMPRESSION_CHUNK_SIZE_TO_128 && Ar.UEVer() < V3::MAXCOMPONENT_LIGHTMAP_ENCODING;
+    Ar.SkipBytes((bFourScaleVectors ? 4 : 3) * LegacyVectorSize);
+    if (Ar.UEVer() < V3::ADDED_SIMPLE_LIGHTING)
+        return;
+    FByteBulkData SimpleSamples;
+    SimpleSamples.Serialize(Ar);
+}
+
+}
+
 void FLightMap2D::Serialize(FArchive& Ar) {
     Ar << LightGuids;
+    if (Ar.GetGame() < EGame::GAME_UE4_0) {
+        //! A UE3 2D light map has 3 coefficients of 36 bytes before its coordinate scale and bias.
+        Ar.SkipBytes(3 * 36);
+        Ar << CoordinateScale << CoordinateBias;
+        return;
+    }
     if (Ar.UEVer() < EUnrealEngineObjectUE4Version::COMBINED_LIGHTMAP_TEXTURES) {
         Ar.SetError(ErrorCode::UnsupportedVersion, "FLightMap2D.COMBINED_LIGHTMAP_TEXTURES");
         return;
@@ -78,7 +105,7 @@ FArchive& operator<<(FArchive& Ar, FLightMapRef& LightMap) {
         Ar.SkipBytes(24);
         return Ar;
     }
-    if (LightMapType == FLightMap::LMT_1D) {
+    if (LightMapType == FLightMap::LMT_1D && Ar.GetGame() < EGame::GAME_UE4_0) {
         SkipLegacyLightMap1D(Ar);
         return Ar;
     }
