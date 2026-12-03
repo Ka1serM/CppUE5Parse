@@ -78,7 +78,7 @@ struct FControlRigObjectVersion {
 private:
     static EGame Since(Type Version) {
         if (Version >= RigHierarchySocketSettings)
-            return EGame::GAME_UE6_0;
+            return EGame::GAME_UE5_9;
         if (Version >= OverridesStoreDatSkipOffsetAsInt64)
             return EGame::GAME_UE5_8;
         if (Version >= RigHierarchyPostConstructionConnectors)

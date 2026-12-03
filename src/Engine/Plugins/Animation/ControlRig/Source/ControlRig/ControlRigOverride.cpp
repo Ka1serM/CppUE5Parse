@@ -20,7 +20,16 @@ FArchive& operator<<(FArchive& Ar, FControlRigOverrideValue& Value) {
     using Version = FControlRigObjectVersion;
     ReadOptional(Ar, Value.SubjectKey);
     if (Ar.CustomVerAtLeast(Version::GUID, Version::OverridesStorePathAndLeafPropertyOnly, EGame::GAME_UE5_8)) {
-        Ar << Value.OwnerStructPath;
+        bool bOwnerStructIsTransient = false;
+        if (Ar.CustomVerAtLeast(Version::GUID, Version::OverridesStoreTransientOwnerStructByName, EGame::GAME_UE5_9))
+            Ar << bOwnerStructIsTransient;
+        //! UE 5.9 stores the path of a transient owner struct as a string.
+        if (bOwnerStructIsTransient) {
+            FString OwnerStructPathString;
+            Ar << OwnerStructPathString;
+            Value.OwnerStructPath = FSoftObjectPath(OwnerStructPathString);
+        } else
+            Ar << Value.OwnerStructPath;
         ReadOptional(Ar, Value.Path);
     } else
         Ar << Value.Properties;

@@ -11,6 +11,8 @@ struct FMovieSceneMarkedFrame {
     GENERATED_BODY()
 
     UPROPERTY()
+    FMovieSceneFrameRange Range;
+    UPROPERTY()
     FFrameNumber FrameNumber;
     UPROPERTY()
     FString Label;

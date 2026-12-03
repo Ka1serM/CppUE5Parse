@@ -17,8 +17,12 @@ struct FRigVMGraphFunctionIdentifier {
     FString LibraryNodePath;
     UPROPERTY()
     FSoftObjectPath HostObject;
+    UPROPERTY()
+    FGuid Guid;
 
-    bool operator==(const FRigVMGraphFunctionIdentifier& Other) const = default;
+    bool operator==(const FRigVMGraphFunctionIdentifier& Other) const {
+        return LibraryNodePath == Other.LibraryNodePath && HostObject == Other.HostObject;
+    }
     friend uint32 GetTypeHash(const FRigVMGraphFunctionIdentifier& Pointer) {
         return HashCombine(GetTypeHash(Pointer.LibraryNodePath), GetTypeHash(Pointer.HostObject));
     }

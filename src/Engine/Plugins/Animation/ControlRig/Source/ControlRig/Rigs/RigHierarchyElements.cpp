@@ -249,6 +249,8 @@ void FRigMultiParentElement::Load(FArchive& Ar, const FRigHierarchySerialization
         return;
     }
 
+    //! UE 5.9 writes the parent and its label before the weights of each constraint.
+    const bool bTopologyFirst = Version::AtLeast(Ar, Version::RigHierarchyTopology);
     for (int32 ParentIndex = 0; ParentIndex < ParentConstraints.Num() && !Ar.IsError(); ParentIndex++) {
         FRigElementKey ParentKey;
         Ar << ParentKey;
@@ -258,6 +260,14 @@ void FRigMultiParentElement::Load(FArchive& Ar, const FRigHierarchySerialization
         FRigElementParentConstraint& Constraint = ParentConstraints[ParentIndex];
         Constraint.ParentElement = FindParent(Ar, Owner, ParentKey, "FRigMultiParentElement.ParentConstraints");
         Constraint.bCacheIsDirty = true;
+
+        if (bTopologyFirst) {
+            Ar << Constraint.DisplayLabel;
+            Ar << Constraint.InitialWeight;
+            Ar << Constraint.Weight;
+            IndexLookup.Add(ParentKey, ParentIndex);
+            continue;
+        }
 
         if (Version::AtLeast(Ar, Version::RigHierarchyMultiParentConstraints)) {
             Ar << Constraint.InitialWeight;
@@ -299,7 +309,49 @@ void FRigControlSettings::SetAnimationTypeFromDeprecatedData(bool bAnimatable, b
         AnimationType = ERigControlAnimationType::AnimationChannel;
 }
 
+void FRigControlSettings::LoadTopologyAndData(FArchive& Ar) {
+    if (!LoadEnumByName(Ar, AnimationType, "FRigControlSettings.AnimationType"))
+        return;
+    if (!LoadEnumByName(Ar, ControlType, "FRigControlSettings.ControlType"))
+        return;
+    Ar << DisplayName;
+    if (!LoadEnumByName(Ar, PrimaryAxis, "FRigControlSettings.PrimaryAxis"))
+        return;
+    Ar << bIsCurve;
+    Ar << LimitEnabled;
+    Ar << bDrawLimits;
+    Ar << MinimumValue;
+    Ar << MaximumValue;
+    Ar << bIsTransientControl;
+    Ar << ControlEnumPathName;
+    Ar << bGroupWithParentControl;
+    Ar << bRestrictSpaceSwitching;
+    Ar << FilteredChannels;
+    Ar << PreferredRotationOrder;
+    Ar << bUsePreferredRotationOrder;
+    if (Version::AtLeast(Ar, Version::ControlLayeredCombineMode)) {
+        FName LayeredCombineModeName;
+        Ar << LayeredCombineModeName;
+    }
+
+    Ar << DrivenControls;
+    PreviouslyDrivenControls.Reset();
+    Ar << Customization.AvailableSpaces;
+    Ar << ShapeName;
+    Ar << ShapeColor;
+    if (!LoadEnumByName(Ar, ShapeVisibility, "FRigControlSettings.ShapeVisibility"))
+        return;
+    Ar << bShapeVisible;
+    ShapeTransform = FTransform::Identity;
+}
+
 void FRigControlSettings::Load(FArchive& Ar) {
+    //! UE 5.9 splits the settings into the topology part and the data part, each in its own order.
+    if (Version::AtLeast(Ar, Version::RigHierarchyTopology)) {
+        LoadTopologyAndData(Ar);
+        return;
+    }
+
     bool bLimitTranslation_DEPRECATED = false;
     bool bLimitRotation_DEPRECATED = false;
     bool bLimitScale_DEPRECATED = false;
@@ -538,6 +590,19 @@ void FRigConnectorSettings::Load(FArchive& Ar) {
     Rules.SetNum(NumRules);
     for (int32 Index = 0; Index < NumRules && !Ar.IsError(); Index++)
         Rules[Index].Load(Ar);
+}
+
+void FRigSocketSettings::Load(FArchive& Ar) {
+    Ar << Name;
+    Ar << Color;
+    Ar << Parent;
+}
+
+void FRigSocketElement::Load(FArchive& Ar, const FRigHierarchySerializationSettings& InSettings) {
+    FRigSingleParentElement::Load(Ar, InSettings);
+
+    if (InSettings.SerializationPhase == FRigHierarchySerializationSettings::StaticData && Version::AtLeast(Ar, Version::RigHierarchySocketSettings))
+        Settings.Load(Ar);
 }
 
 void FRigConnectorElement::Load(FArchive& Ar, const FRigHierarchySerializationSettings& InSettings) {

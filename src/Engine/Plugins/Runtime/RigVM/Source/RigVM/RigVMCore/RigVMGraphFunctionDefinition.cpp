@@ -46,6 +46,8 @@ void FRigVMGraphFunctionArgument::Serialize(FArchive& Ar) {
     Ar << Name << DisplayName << CPPType << CPPTypeObject << bIsArray << Direction << DefaultValue << bIsConst << PathToTooltip;
     if (FRigVMObjectVersion::AtLeast(Ar, FRigVMObjectVersion::FunctionArgumentCanRepresentInputVariable))
         Ar << bIsInputVariable;
+    if (FRigVMObjectVersion::AtLeast(Ar, FRigVMObjectVersion::GuidForFunctions))
+        Ar << Guid;
 }
 
 FArchive& operator<<(FArchive& Ar, FRigVMGraphFunctionIdentifier& Data) {
@@ -56,7 +58,10 @@ FArchive& operator<<(FArchive& Ar, FRigVMGraphFunctionIdentifier& Data) {
         Ar << SoftPath;
         Data.LibraryNodePath = SoftPath.ToString();
     }
-    return Ar << Data.HostObject;
+    Ar << Data.HostObject;
+    if (FRigVMObjectVersion::AtLeast(Ar, FRigVMObjectVersion::GuidForFunctions))
+        Ar << Data.Guid;
+    return Ar;
 }
 
 FArchive& operator<<(FArchive& Ar, FRigVMGraphFunctionHeader& Data) {

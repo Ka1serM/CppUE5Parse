@@ -1,6 +1,11 @@
+#include <algorithm>
+#include <cctype>
 #include <cstring>
+#include <string>
+#include <string_view>
 
 #include "Engine/Source/Runtime/Core/Serialization/Archive.h"
+#include "Engine/Source/Runtime/Core/UObject/DevObjectVersion.h"
 #include "Engine/Source/Runtime/CoreUObject/CoreUObjectPrivate.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/Class.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/LinkerLoad.h"
@@ -489,10 +494,37 @@ uint32 FDelegateProperty::GetValueTypeHashInternal(const void* Src) const {
     return static_cast<uint32>(FNameHasher()(Delegate.GetFunctionName()));
 }
 
+namespace {
+
+//! UE 5.9 marks a payload with this suffix on the function name. Payloads are off in stock builds and their bytes follow the name.
+constexpr std::string_view DelegatePayloadSuffix = "[bHasPayload]";
+
+void SerializeScriptDelegate(FArchive& Ar, UObject*& Object, FName& FunctionName) {
+    Ar << Object << FunctionName;
+    if (Ar.CustomVerAtLeast(FFortniteMainBranchObjectVersion::GUID, FFortniteMainBranchObjectVersion::CompactDynamicDelegatePayloads, EGame::GAME_UE5_8)) {
+        std::string Name = NameToString(FunctionName).ToUtf8();
+        if (Name.size() >= DelegatePayloadSuffix.size()
+            && std::equal(DelegatePayloadSuffix.rbegin(), DelegatePayloadSuffix.rend(), Name.rbegin(),
+                          [](char A, char B) { return std::tolower(static_cast<unsigned char>(A)) == std::tolower(static_cast<unsigned char>(B)); })) {
+            Ar.SetError(ErrorCode::InvalidData, "FScriptDelegate.Payload");
+            FunctionName = MakeName(std::string_view(Name).substr(0, Name.size() - DelegatePayloadSuffix.size()));
+        }
+        return;
+    }
+    if (Ar.CustomVerAtLeast(FFortniteMainBranchObjectVersion::GUID, FFortniteMainBranchObjectVersion::DynamicDelegatePayloads, EGame::GAME_UE5_8)) {
+        bool bHasPayload = false;
+        Ar << bHasPayload;
+        if (bHasPayload)
+            Ar.SetError(ErrorCode::InvalidData, "FScriptDelegate.Payload");
+    }
+}
+
+}
+
 void FDelegateProperty::SerializeItem(FArchive& Ar, void* Value) const {
     UObject* Object = nullptr;
     FName FunctionName;
-    Ar << Object << FunctionName;
+    SerializeScriptDelegate(Ar, Object, FunctionName);
     FScriptDelegate& Delegate = *static_cast<FScriptDelegate*>(Value);
     Delegate.Unbind();
     if (Object != nullptr && !FunctionName.isNone())
@@ -519,7 +551,7 @@ void SerializeMulticastDelegate(FArchive& Ar, FMulticastScriptDelegate& Multicas
     for (int32 i = 0; i < Count && !Ar.IsError(); i++) {
         UObject* Object = nullptr;
         FName FunctionName;
-        Ar << Object << FunctionName;
+        SerializeScriptDelegate(Ar, Object, FunctionName);
         if (Object == nullptr || FunctionName.isNone())
             continue;
         FScriptDelegate Delegate;

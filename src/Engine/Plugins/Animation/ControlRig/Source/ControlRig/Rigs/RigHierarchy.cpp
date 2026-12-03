@@ -199,6 +199,12 @@ void URigHierarchy::Load(FArchive& Ar) {
 
     FArchive& ElementsAr = *ArchiveForElements;
 
+    //! UE 5.9 stores the element count of each type, the component count and a content hash before the elements.
+    if (Version::AtLeast(ElementsAr, Version::RigHierarchyTopology)) {
+        constexpr int64 TopologyHeaderSize = 9 * sizeof(uint32);
+        ElementsAr.SkipBytes(TopologyHeaderSize);
+    }
+
     const int32 ElementCount = ElementsAr.ReadCount(8);
 
     //! Aion 2 stores the element data after the elements whatever its Control Rig version says.

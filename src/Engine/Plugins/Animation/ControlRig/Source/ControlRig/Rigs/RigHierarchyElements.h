@@ -279,6 +279,7 @@ struct FRigControlSettings {
     GENERATED_BODY()
 
     void Load(FArchive& Ar);
+    void LoadTopologyAndData(FArchive& Ar);
     void SetupLimitArrayForType(bool bLimitTranslation = false, bool bLimitRotation = false, bool bLimitScale = false);
     bool IsAnimatable() const {
         return AnimationType == ERigControlAnimationType::AnimationControl || AnimationType == ERigControlAnimationType::AnimationChannel;
@@ -475,9 +476,28 @@ struct FRigConnectorElement final : public FRigBaseElement {
 };
 
 USTRUCT()
+struct FRigSocketSettings {
+    GENERATED_BODY()
+
+    void Load(FArchive& Ar);
+
+    UPROPERTY()
+    FName Name;
+    UPROPERTY()
+    FLinearColor Color = FLinearColor::Black;
+    UPROPERTY()
+    FRigElementKey Parent;
+};
+
+USTRUCT()
 struct FRigSocketElement final : public FRigSingleParentElement {
     GENERATED_BODY()
     DECLARE_RIG_ELEMENT_METHODS(FRigSocketElement)
+
+    void Load(FArchive& Ar, const FRigHierarchySerializationSettings& InSettings) override;
+
+    UPROPERTY()
+    FRigSocketSettings Settings;
 };
 
 }

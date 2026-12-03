@@ -308,6 +308,8 @@ struct FFortniteMainBranchObjectVersion {
         EnumUnderlyingType = 255,
         DynamicMeshAttributesTriangleLabels = 257,
         AddDevNotesToFText = 260,
+        DynamicDelegatePayloads = 262,
+        CompactDynamicDelegatePayloads = 263,
         InstancedSkinnedMeshBoneAttachments = 264,
         ChaosConvexVariableStructureDataAndVerticesArray = 46,
         ChaosImplicitObjectUnionBVHRefactor = 91,

@@ -95,6 +95,8 @@ struct FRigVMGraphFunctionArgument {
     bool bIsInputVariable = false;
     UPROPERTY()
     TMap<FString, FText> PathToTooltip;
+    UPROPERTY()
+    FGuid Guid;
 
     void Serialize(FArchive& Ar);
     friend FArchive& operator<<(FArchive& Ar, FRigVMGraphFunctionArgument& Data) {
