@@ -498,6 +498,14 @@ int main(int argc, char** argv) {
         return 1;
     Options.mappings = std::move(*Mappings);
     Options.game = EGame::GAME_Valorant;
+    if (const char* GameName = std::getenv("UE5_GAME")) {
+        std::optional<EGame> Game = parseGame(GameName);
+        if (!Game) {
+            std::fprintf(stderr, "UE5_GAME is not an engine version or game preset\n");
+            return 1;
+        }
+        Options.game = *Game;
+    }
     Result<MountedGame> Game = mount(std::move(Options));
     if (!Game) {
         std::fprintf(stderr, "mount failed: %s\n", getErrorName(Game.error().code));
