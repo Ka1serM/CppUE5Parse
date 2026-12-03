@@ -23,11 +23,18 @@ struct DecryptRequest {
     FGuid keyGuid;
     EncryptionMethod method = EncryptionMethod::AesEcb;
     std::array<std::byte, 12> iv{};
+    //! Where the data starts in its encrypted stream, in bytes; AES-CTR and Chasing Kaleido RIDER count from the stream start.
+    std::uint64_t ctrOffset = 0;
     EncryptedPart part = EncryptedPart::CompressionBlock;
     std::uint64_t containerId = 0;
     std::uint64_t offset = 0;
     EGame game = EGame::GAME_UE4_0;
     std::string_view archiveName;
+    //! The name of the pak entry, for games that derive the key from it.
+    std::string_view fileName;
+    //! Roco Kingdom World: the crypto strategy of the pak entry or index, and whether it decrypts in 4 KiB chunks.
+    std::uint8_t strategy = 0;
+    bool chunked = false;
     //! The 16 encrypted bytes before the data in its stream, for chained modes; empty at the stream start.
     std::span<const std::byte> chain;
 };
@@ -48,7 +55,8 @@ void decryptAesEcb(const AesKey& key, std::span<std::byte> data);
 
 //! Games whose encrypted data needs no AES key that the user gives.
 constexpr bool needsNoKey(EGame game) {
-    return game == EGame::GAME_OnePieceAmbition || game == EGame::GAME_TonyHawkProSkater12 || game == EGame::GAME_TonyHawkProSkater34;
+    return game == EGame::GAME_OnePieceAmbition || game == EGame::GAME_TonyHawkProSkater12 || game == EGame::GAME_TonyHawkProSkater34
+           || game == EGame::GAME_ArenaBreakoutMobile;
 }
 
 struct KeyRing {

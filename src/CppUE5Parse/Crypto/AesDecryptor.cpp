@@ -15,12 +15,18 @@
 #include "CppUE5Parse/GameTypes/TonyHawkProSkater12/TonyHawkProSkater12Aes.h"
 #include "CppUE5Parse/GameTypes/Spectre/SpectreAes.h"
 #include "CppUE5Parse/GameTypes/Splitgate2/Splitgate2Aes.h"
+#include "CppUE5Parse/GameTypes/ChasingKaleidoRIDER/CKREncryption.h"
+#include "CppUE5Parse/GameTypes/GangstarMirageCity/GangstarMirageCityAes.h"
 #include "CppUE5Parse/GameTypes/MindsEye/MindsEyeAes.h"
+#include "CppUE5Parse/GameTypes/MisaOnline/MisaOnlineAes.h"
+#include "CppUE5Parse/GameTypes/MonsterHunterOutlanders/MonsterHunterOutlandersAes.h"
 #include "CppUE5Parse/GameTypes/UnchartedWatersOrigin/UnchartedWatersOriginAes.h"
 #include "CppUE5Parse/GameTypes/AssaultFireFuture/AssaultFireFutureAes.h"
 #include "CppUE5Parse/GameTypes/Embark/EmbarkAes.h"
 #include "CppUE5Parse/GameTypes/ArenaBreakoutInfinite/ArenaBreakoutInfiniteAes.h"
 #include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
+#include "CppUE5Parse/GameTypes/RocoKingdomWorld/RocoKingdomWorldCrypto.h"
+#include "CppUE5Parse/GameTypes/SilverPalace/SilverPalaceAes.h"
 
 namespace ue5parse {
 
@@ -75,6 +81,7 @@ bool hasGameDecryption(EGame game) {
     case EGame::GAME_OnePieceAmbition:
     case EGame::GAME_ApexLegendsMobile:
     case EGame::GAME_MarvelRivals:
+    case EGame::GAME_TamasShadowveil:
     case EGame::GAME_Undawn:
     case EGame::GAME_PaxDei:
     case EGame::GAME_3on3FreeStyleRebound:
@@ -92,7 +99,13 @@ bool hasGameDecryption(EGame game) {
     case EGame::GAME_TheFinalsTencent:
     case EGame::GAME_Rennsport:
     case EGame::GAME_ArenaBreakoutInfinite:
+    case EGame::GAME_ArenaBreakoutMobile:
     case EGame::GAME_eBaseballProSpirit:
+    case EGame::GAME_MonsterHunterOutlanders:
+    case EGame::GAME_MisaOnline:
+    case EGame::GAME_GangstarMirageCity:
+    case EGame::GAME_ChasingKaleidoRIDER:
+    case EGame::GAME_SilverPalace:
         return true;
     default:
         return false;
@@ -154,22 +167,6 @@ AesKey getSnowbreakKey(const AesKey& key, std::string_view archiveName) {
     return derived;
 }
 
-//! Roco Kingdom World swaps bit pairs, bit quads and nibbles of each stored byte and reverses all key bytes but the last.
-std::byte permuteRocoKingdomWorldByte(std::byte stored) {
-    auto value = static_cast<std::uint8_t>(stored);
-    auto stage1 = static_cast<std::uint8_t>(((value & 0xD5) << 1) | ((value >> 1) & 0x55));
-    auto stage2 = static_cast<std::uint8_t>(((stage1 & 0xF3) << 2) | ((stage1 >> 2) & 0x33));
-    return static_cast<std::byte>(static_cast<std::uint8_t>((stage2 >> 4) | (stage2 << 4)));
-}
-
-AesKey mutateRocoKingdomWorldKey(const AesKey& key) {
-    AesKey mutated{};
-    for (std::size_t i = 0; i + 1 < key.size(); i++)
-        mutated[i] = key[key.size() - i - 2];
-    mutated.back() = key.back();
-    return mutated;
-}
-
 }
 
 void decryptAesEcb(const AesKey& key, std::span<std::byte> data) {
@@ -227,6 +224,10 @@ bool AesDecryptor::hasKey(FGuid keyGuid) const noexcept {
 
 Result<void> AesDecryptor::decryptGame(const DecryptRequest& request, std::size_t keyIndex) const noexcept {
     std::span<std::byte> data = request.data;
+    if (request.game == EGame::GAME_RocoKingdomWorld) {
+        std::string_view name = isIndexPart(request.part) ? request.archiveName : request.fileName;
+        return decryptRocoKingdomWorld(data, request.strategy, keys[keyIndex], name, request.chunked);
+    }
     if (data.size() % blockSize != 0)
         return fail(ErrorCode::InvalidData, "AesDecryptor.decrypt.ecbSize", request.offset);
     auto aes = [&] {
@@ -293,13 +294,6 @@ Result<void> AesDecryptor::decryptGame(const DecryptRequest& request, std::size_
                 data[i] ^= mask;
         }
         return {};
-    case EGame::GAME_RocoKingdomWorld: {
-        for (std::byte& value : data)
-            value = permuteRocoKingdomWorldByte(value);
-        AesKey mutated = mutateRocoKingdomWorldKey(keys[keyIndex]);
-        decryptAesEcb(mutated, data);
-        return {};
-    }
     case EGame::GAME_ApexLegendsMobile:
         decryptApexLegendsMobile(data, keys[keyIndex]);
         return {};
@@ -309,6 +303,9 @@ Result<void> AesDecryptor::decryptGame(const DecryptRequest& request, std::size_
             decryptMarvelRivals(data, keys[keyIndex]);
         else
             aes();
+        return {};
+    case EGame::GAME_TamasShadowveil:
+        decryptMarvelRivals(data, keys[keyIndex]);
         return {};
     case EGame::GAME_Undawn:
         decryptUndawn(data, keys[keyIndex]);
@@ -348,7 +345,10 @@ Result<void> AesDecryptor::decryptGame(const DecryptRequest& request, std::size_
         decryptEmbark(data, keys[keyIndex], isIndexPart(request.part));
         return {};
     case EGame::GAME_ArenaBreakoutInfinite:
-        decryptArenaBreakoutInfinite(data, keys[keyIndex], isIndexPart(request.part));
+        decryptArenaBreakoutInfinite(data, keys[keyIndex], isIndexPart(request.part), false);
+        return {};
+    case EGame::GAME_ArenaBreakoutMobile:
+        decryptArenaBreakoutInfinite(data, AesKey{}, isIndexPart(request.part), true);
         return {};
     case EGame::GAME_Rennsport:
         decryptRennsport(data, keys[keyIndex], request.part, request.chain);
@@ -356,6 +356,23 @@ Result<void> AesDecryptor::decryptGame(const DecryptRequest& request, std::size_
     case EGame::GAME_eBaseballProSpirit:
         if (!decryptProSpi(data, keys[keyIndex]))
             return fail(ErrorCode::InvalidData, "AesDecryptor.decrypt.proSpiDescriptor", request.offset);
+        return {};
+    case EGame::GAME_MonsterHunterOutlanders:
+        decryptMonsterHunterOutlanders(data, keys[keyIndex]);
+        return {};
+    case EGame::GAME_MisaOnline:
+        decryptMisaOnline(data, keys[keyIndex]);
+        return {};
+    case EGame::GAME_ChasingKaleidoRIDER:
+        decryptChasingKaleidoRider(data, keys[keyIndex], request.offset - request.ctrOffset, request.ctrOffset);
+        return {};
+    case EGame::GAME_SilverPalace:
+        decryptSilverPalace(data, keys[keyIndex], request.archiveName);
+        return {};
+    case EGame::GAME_GangstarMirageCity:
+        aes();
+        if (isIndexPart(request.part))
+            xorGangstarMirageCity(data);
         return {};
     default:
         aes();
@@ -391,17 +408,20 @@ Result<void> AesDecryptor::decrypt(const DecryptRequest& request) const noexcept
         unsigned char counter[blockSize];
         unsigned char stream[blockSize];
         std::memcpy(counter, request.iv.data(), 12);
-        std::uint32_t block = 0;
-        for (std::size_t offset = 0; offset < size; offset += blockSize) {
+        std::uint64_t position = request.ctrOffset;
+        for (std::size_t offset = 0; offset < size;) {
+            std::uint32_t block = static_cast<std::uint32_t>(position / blockSize);
+            std::size_t skip = static_cast<std::size_t>(position % blockSize);
             counter[12] = static_cast<unsigned char>(block >> 24);
             counter[13] = static_cast<unsigned char>(block >> 16);
             counter[14] = static_cast<unsigned char>(block >> 8);
             counter[15] = static_cast<unsigned char>(block);
             mbedtls_aes_crypt_ecb(const_cast<mbedtls_aes_context*>(&context), MBEDTLS_AES_ENCRYPT, counter, stream);
-            std::size_t count = size - offset < blockSize ? size - offset : blockSize;
+            std::size_t count = std::min(blockSize - skip, size - offset);
             for (std::size_t i = 0; i < count; i++)
-                data[offset + i] ^= stream[i];
-            block++;
+                data[offset + i] ^= stream[skip + i];
+            offset += count;
+            position += count;
         }
         return {};
     }

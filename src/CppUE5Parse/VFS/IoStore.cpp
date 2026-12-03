@@ -5,7 +5,9 @@
 
 #include "CppUE5Parse/Core/ByteReader.h"
 #include "CppUE5Parse/Core/Check.h"
+#include "CppUE5Parse/GameTypes/MarvelRivals/MarvelRivalsAes.h"
 #include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
+#include "CppUE5Parse/GameTypes/SleeplessWilds/SleeplessWildsOodle.h"
 #include "CppUE5Parse/VFS/BlockReader.h"
 
 namespace ue5parse {
@@ -229,10 +231,36 @@ private:
     std::vector<std::byte> bytes;
 };
 
+//! ArcheAge Chronicles writes its own TOC magic and eight more bytes after the version; the copy drops them so the header has the engine layout.
+Result<IoStoreToc> readArcheAgeChroniclesToc(const FileSource& file) {
+    constexpr std::string_view magic = "X5=IoStore=Toc=!";
+    constexpr std::size_t extraOffset = 20;
+    constexpr std::size_t extraSize = 8;
+    std::uint64_t fileSize = file.getSize();
+    if (fileSize < tocHeaderSize + extraSize || fileSize > SIZE_MAX)
+        return fail(ErrorCode::ReadPastEnd, "parseToc.header");
+    std::vector<std::byte> bytes(static_cast<std::size_t>(fileSize));
+    Result<void> read = file.read(0, bytes);
+    if (!read)
+        return std::unexpected(read.error());
+    if (std::memcmp(bytes.data(), magic.data(), magic.size()) != 0)
+        return fail(ErrorCode::BadMagic, "parseToc.magic");
+    std::memcpy(bytes.data(), tocMagic, sizeof(tocMagic));
+    bytes.erase(bytes.begin() + extraOffset, bytes.begin() + extraOffset + extraSize);
+    std::uint32_t headerSize = 0;
+    std::memcpy(&headerSize, bytes.data() + extraOffset, sizeof(headerSize));
+    headerSize -= extraSize;
+    std::memcpy(bytes.data() + extraOffset, &headerSize, sizeof(headerSize));
+    DecryptedTocSource copy(file, std::move(bytes));
+    return readTocFrom(copy, EGame::GAME_ArcheAgeChronicles);
+}
+
 }
 
 //! The Finals and Arc Raiders encrypt the TOC after its header with a built-in key.
 Result<IoStoreToc> readToc(const FileSource& file, EGame game) {
+    if (game == EGame::GAME_ArcheAgeChronicles)
+        return readArcheAgeChroniclesToc(file);
     if (game != EGame::GAME_TheFinals && game != EGame::GAME_ArcRaiders)
         return readTocFrom(file, game);
     std::uint64_t fileSize = file.getSize();
@@ -358,8 +386,9 @@ namespace {
 class IoStoreBlocks final : public BlockList {
 public:
     IoStoreBlocks(const IoStoreToc& toc, std::span<const std::unique_ptr<FileSource>> partitions, std::span<const Decompressor* const> decompressors,
-                  const Decryptor* decryptor, std::size_t firstChunkBlock)
-        : toc(toc), partitions(partitions), decompressors(decompressors), decryptor(decryptor), firstChunkBlock(firstChunkBlock) {}
+                  const Decryptor* decryptor, std::size_t firstChunkBlock, std::uint64_t encryptedLimit)
+        : toc(toc), partitions(partitions), decompressors(decompressors), decryptor(decryptor), firstChunkBlock(firstChunkBlock),
+          encryptedLimit(encryptedLimit) {}
 
     Result<StoredBlock> getBlock(std::size_t index) const override {
         if (index >= toc.getBlockCount())
@@ -381,15 +410,32 @@ public:
             block.storedSize = static_cast<std::size_t>(alignUp(entry.compressedSize + proSpiTrailerSize, aesBlock));
         block.uncompressedSize = entry.uncompressedSize;
         block.decompressor = decompressors[entry.compressionMethodIndex];
-        block.encrypted = toc.isEncrypted();
+        block.encrypted = toc.isEncrypted() || hasSleeplessWildsHeader(entry);
         return block;
     }
 
     Result<void> decrypt(std::size_t index, std::span<std::byte> stored) const override {
+        if (toc.isEncrypted()) {
+            Result<void> decrypted = decryptBlock(index, stored);
+            if (!decrypted)
+                return decrypted;
+        }
+        if (hasSleeplessWildsHeader(toc.getBlock(index)))
+            fixSleeplessWildsOodleHeader(stored);
+        return {};
+    }
+
+private:
+    bool hasSleeplessWildsHeader(const FIoStoreTocCompressedBlockEntry& entry) const {
+        return toc.getGame() == EGame::GAME_SleeplessWilds && entry.compressionMethodIndex < toc.getCompressionMethodCount()
+               && toc.getCompressionMethodName(entry.compressionMethodIndex) == "Oodle";
+    }
+
+    Result<void> decryptBlock(std::size_t index, std::span<std::byte> stored) const {
         DecryptRequest request;
         request.data = stored;
-        if (toc.getGame() == EGame::GAME_MindsEye)
-            request.data = stored.first(std::min(stored.size(), getMindsEyeEncryptedSize(index)));
+        if (encryptedLimit != UINT64_MAX)
+            request.data = stored.first(std::min(stored.size(), getPartialEncryptedSize(index)));
         if (request.data.empty())
             return {};
         request.keyGuid = toc.getEncryptionKeyGuid();
@@ -404,10 +450,9 @@ public:
         return decryptor->decrypt(request);
     }
 
-private:
-    //! Minds Eye encrypts the first 0x1000 bytes of a chunk: CUE4Parse decrypts whole blocks while they are smaller than the bytes left, then the rest in one block.
-    std::size_t getMindsEyeEncryptedSize(std::size_t index) const {
-        std::uint64_t left = 0x1000;
+    //! CUE4Parse decrypts whole blocks while they are smaller than the encrypted bytes left, then the rest in one block.
+    std::size_t getPartialEncryptedSize(std::size_t index) const {
+        std::uint64_t left = encryptedLimit;
         for (std::size_t block = firstChunkBlock; block <= index && left > 0; block++) {
             std::uint64_t stored = alignUp(toc.getBlock(block).compressedSize, aesBlock);
             if (block == index)
@@ -422,7 +467,17 @@ private:
     std::span<const Decompressor* const> decompressors;
     const Decryptor* decryptor;
     std::size_t firstChunkBlock;
+    std::uint64_t encryptedLimit;
 };
+
+//! Minds Eye encrypts the first 0x1000 bytes of a chunk; Tamas: Shadowveil encrypts as many bytes as the hash of the chunk ID gives.
+std::uint64_t getEncryptedLimit(const IoStoreToc& toc, std::size_t chunkIndex) {
+    if (toc.getGame() == EGame::GAME_MindsEye)
+        return 0x1000;
+    if (toc.getGame() == EGame::GAME_TamasShadowveil)
+        return getNetEaseEncryptedSize(std::as_bytes(std::span(toc.getChunkId(chunkIndex).bytes)));
+    return UINT64_MAX;
+}
 
 }
 
@@ -432,7 +487,8 @@ Result<void> IoStoreContainer::read(std::size_t chunkIndex, std::uint64_t offset
     FIoOffsetAndLength chunk = toc.getOffsetAndLength(chunkIndex);
     if (offset > chunk.length || output.size() > chunk.length - offset)
         return fail(ErrorCode::ReadPastEnd, "IoStoreContainer.read.range", offset);
-    IoStoreBlocks blocks(toc, partitions, decompressors, decryptor, static_cast<std::size_t>(chunk.offset / toc.getCompressionBlockSize()));
+    IoStoreBlocks blocks(toc, partitions, decompressors, decryptor, static_cast<std::size_t>(chunk.offset / toc.getCompressionBlockSize()),
+                         getEncryptedLimit(toc, chunkIndex));
     return readBlocks(blocks, toc.getCompressionBlockSize(), chunk.offset + offset, output, stop);
 }
 

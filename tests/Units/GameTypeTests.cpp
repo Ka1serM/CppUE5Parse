@@ -102,6 +102,11 @@ constexpr PackageVector packageVectors[] = {
     {0x03000337, "C1832A9EF9FFFFFF835CBBC0C0C5694EF69AA14E8C7681CB6C11055C2D7F431006B2B889D3278FB9BDC8D3DEE9F4FF0A15202B36414C57626D78838E99A4AFBAC5D0DBE6F1FC07121D28333E49545F6A"},
     {0x03000338, "C1832A9EF9FFFFFFFAA73A8D26722D02BCA826810E8CF7FBB3A273E077C7F1DE7BD1BDEBCF103975BDC8D3DEE9F4FF0A15202B36414C57626D78838E99A4AFBAC5D0DBE6F1FC07121D28333E49545F6A"},
     {0x03000339, "C1832A9EF9FFFFFF0F9A280F42CB4CAB5DC210335E91DA6378F0B595D1CF3778B62AC82519A97ACEBDC8D3DEE9F4FF0A15202B36414C57626D78838E99A4AFBAC5D0DBE6F1FC07121D28333E49545F6A"},
+    {0x0300033A, "C1832A9EF9FFFFFF28B25F72F6ED31AE709BEC5256824DEAD022CAE6DCDABCAA7F227174734BE695BDC8D3DEE9F4FF0A15202B36414C57626D78838E99A4AFBAC5D0DBE6F1FC07121D28333E49545F6A"},
+    {0x04000337, "C1832A9EF9FFFFFF835CBBC0C0C5694EF69AA14E8C7681CB6C11055C2D7F431006B2B889D3278FB9BDC8D3DEE9F4FF0A15202B36414C57626D78838E99A4AFBAC5D0DBE6F1FC07121D28333E49545F6A"},
+    {0x04000338, "C1832A9EF9FFFFFF98A43B3BB819778E7757DA87B3184D4BA1479A20D038F95C04108E2A7D422428BDC8D3DEE9F4FF0A15202B36414C57626D78838E99A4AFBAC5D0DBE6F1FC07121D28333E49545F6A"},
+    {0x04000339, "C1832A9EF9FFFFFF1FAB93D5B75BF1695C89EE5707B8572C2A4B0DACF4EC3C5EA48AB15B6E99928CBDC8D3DEE9F4FF0A15202B36414C57626D78838E99A4AFBAC5D0DBE6F1FC07121D28333E49545F6A"},
+    {0x0400033A, "C1832A9EF9FFFFFFBBE1DBDB3AAB1788713027294BCD5212B62A3ED6DE556D8C3154F21E3565DBCBBDC8D3DEE9F4FF0A15202B36414C57626D78838E99A4AFBAC5D0DBE6F1FC07121D28333E49545F6A"},
 };
 
 //! A test RSA key and the PKCS #1 v1.5 type 1 block of 200 bytes of i * 3 + 1 that its private key encrypts.
@@ -138,14 +143,68 @@ TEST(arenaBreakoutInfiniteIniMatchesCue4Parse) {
     file[3] = std::byte{0x41};
     writeLittleEndian(file, 4, 37, 4);
     CHECK(ue5parse::getArenaBreakoutInfiniteIniSize(std::span<const std::byte, 8>(file.data(), 8), file.size()) == 37);
-    auto decrypted = ue5parse::decryptArenaBreakoutInfiniteIni(file);
+    auto decrypted = ue5parse::decryptArenaBreakoutInfiniteIni(file, false);
     REQUIRE(decrypted.has_value());
     CHECK(*decrypted == fromHex("4AEB15D6C42ACA714746A7A161F6A8B1E7944CF5967DBB33D738A207D9DC8C3954BD4D8C7D"));
 }
 
+TEST(arenaBreakoutMobileIniMatchesCue4Parse) {
+    constexpr std::pair<std::uint8_t, std::string_view> vectors[] = {
+        {0x45, "2D486774283FD35D67E39A6D0CDFE135AF5805D2318DEA4C71D550A08A8C03AC8B22FDA569"},
+        {0x46, "9564549A3E34D818278E73B263975F233815000661D05FB8B0C11BD6C4C85104CA92C97409"},
+    };
+    for (const auto& [version, expected] : vectors) {
+        std::vector<std::byte> file = pattern(56, 5, 9);
+        file[0] = std::byte{0x1B};
+        file[2] = std::byte{0x55};
+        file[3] = std::byte{version};
+        writeLittleEndian(file, 4, 37, 4);
+        auto decrypted = ue5parse::decryptArenaBreakoutInfiniteIni(file, true);
+        REQUIRE(decrypted.has_value());
+        CHECK(*decrypted == fromHex(expected));
+        CHECK(!ue5parse::decryptArenaBreakoutInfiniteIni(file, false));
+    }
+    std::vector<std::byte> file = pattern(56, 5, 9);
+    file[0] = std::byte{0x1B};
+    file[2] = std::byte{0x55};
+    file[3] = std::byte{0x41};
+    CHECK(!ue5parse::decryptArenaBreakoutInfiniteIni(file, true));
+}
+
+TEST(arenaBreakoutMobileLuaMatchesCue4Parse) {
+    std::vector<std::byte> file = fromHex("1B55414D0100070A0D1013161D181B2225282B2E3134373A3D404346494C4F56808080152637826977472024766D60816F030C05161A20250B808080808080");
+    REQUIRE(ue5parse::decryptArenaBreakoutInfiniteLua(file, true).has_value());
+    CHECK(file == fromHex("1B4C7561546C19930D0A1A0A717477785600000000000000000000002877403A808080794A5B824C1234565201020381036F6366706E4F4A60808080808080"));
+}
+
+TEST(arenaBreakoutMobileIndexInfoMatchesCue4Parse) {
+    //! CUE4Parse swaps the two halves of the stored bytes before it decrypts them; these inputs are i * 7 + 3 after the swap.
+    constexpr std::pair<std::uint8_t, std::string_view> vectors[] = {
+        {0x87, "45F1D767837594BAA4A18DE550B0AC5B"},
+        {0x88, "834E01A39D401C5B3A31AA21782130A2"},
+    };
+    for (const auto& [tag, expected] : vectors) {
+        std::array<std::byte, 16> stored{};
+        for (std::size_t i = 0; i < stored.size(); i++)
+            stored[i] = static_cast<std::byte>(((i + 8) % 16) * 7 + 3);
+        auto info = ue5parse::decryptArenaBreakoutMobileIndexInfo(stored, tag);
+        REQUIRE(info.has_value());
+        std::vector<std::byte> plain(16);
+        std::memcpy(plain.data(), &info->offset, 8);
+        std::memcpy(plain.data() + 8, &info->size, 8);
+        CHECK(plain == fromHex(expected));
+    }
+    CHECK(!ue5parse::decryptArenaBreakoutMobileIndexInfo(std::array<std::byte, 16>{}, 0x89));
+}
+
+TEST(arenaBreakoutInfiniteIndexInfoMatchesCue4Parse) {
+    CHECK(static_cast<std::uint64_t>(ue5parse::decodeArenaBreakoutInfiniteIndexInfo(0x0123456789ABCDEF, 0xD3A512)) == 0x77609FAC1F01F6B2);
+    CHECK(static_cast<std::uint64_t>(ue5parse::decodeArenaBreakoutInfiniteIndexInfo(0xFEDCBA9876543210, 0xB640093C)) == 0x889F6053566DA563);
+}
+
 TEST(arenaBreakoutInfiniteLuaMatchesCue4Parse) {
     std::vector<std::byte> file = fromHex("1B55414D0104070A0D101316191C1F2225282B2E3134373A3D404346494C4F52808080112233826D7D422025726501816B070C11161B20252A808080808080");
-    REQUIRE(ue5parse::decryptArenaBreakoutInfiniteLua(file).has_value());
+    REQUIRE(ue5parse::decryptArenaBreakoutInfiniteLua(file, false).has_value());
     CHECK(file == fromHex("1B4C7561546C19930D0A1A0A717477785600000000000000000000002877403A808080794A5B824C1234565201020381036F6366706E4F4A60808080808080"));
 }
 

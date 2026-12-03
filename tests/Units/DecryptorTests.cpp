@@ -6,12 +6,16 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <mbedtls/aes.h>
 #include <mbedtls/md5.h>
 
 #include "CppUE5Parse/Crypto/Decryptor.h"
+#include "CppUE5Parse/Crypto/XxHash3.h"
+#include "CppUE5Parse/GameTypes/PUBGMobile/PUBGMobileCrypto.h"
 #include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
+#include "CppUE5Parse/GameTypes/ValorantSource/ValorantSourceCrypto.h"
 #include "Test.h"
 
 namespace {
@@ -23,6 +27,13 @@ using ue5parse::EGame;
 using ue5parse::EncryptedPart;
 using ue5parse::FGuid;
 using ue5parse::KeyRing;
+using ue5parse::Result;
+using ue5parse::decryptPubgMobile;
+using ue5parse::getPubgMobileBlockOrder;
+using ue5parse::hasPubgMobileShuffledBlocks;
+using ue5parse::decryptValorantSource;
+using ue5parse::deriveValorantSourcePakKey;
+using ue5parse::xorValorantSourceFooter;
 
 using Block = std::array<std::byte, 32>;
 
@@ -105,9 +116,17 @@ constexpr GameVector gameVectors[] = {
     {EGame::GAME_ArcRaiders, EncryptedPart::PakIndex, "97CAA6FDE86F6B7C8302CC18B3F5DA14F73D74BE3FD664F10874ACFF40EE3BD26047F3B54C4EA35046DE3D22C3728C3695CDF41C7A31D074D7AFB079AAADF6A2"},
     {EGame::GAME_ArenaBreakoutInfinite, EncryptedPart::PakEntry, "9099828B8CB5BEA7A8D1DAC3C4CDF6FFE0E9121B1C050E3738212A53545D464F7079626B6C959E8788B1BAA3A4ADD6DFC0C9F2FBFCE5EE1718010A33343D262F"},
     {EGame::GAME_ArenaBreakoutInfinite, EncryptedPart::PakIndex, "4A5B72E361B39F725E9DB77212436CE672D149B67A7C954D3BC0C1B09DBCB20BDFAAB90ABE25FCC213E3B84C194B59A33CD99DCDE6315B948E150D6AC0918B17"},
+    {EGame::GAME_ArenaBreakoutMobile, EncryptedPart::PakEntry, "9099828B8CB5BEA7A8D1DAC3C4CDF6FFE0E9121B1C050E3738212A53545D464F7079626B6C959E8788B1BAA3A4ADD6DFC0C9F2FBFCE5EE1718010A33343D262F"},
+    {EGame::GAME_ArenaBreakoutMobile, EncryptedPart::PakIndex, "A7689B734A23BB7FD8964A4B36905EEAC6EA0430061C3471415A73B7C3E56FE6D4B510E9E58F7B1A2E8B6659D684D8FE3249348629E5B5BAD89194EE24AD640D"},
     {EGame::GAME_Rennsport, EncryptedPart::PakEntry, "8F6F2F590AEBF3C8752C4FEB7AACBF3431D54F83F6C184556B0247C232425CA2310C9144434461223B00E07DA19D7EE097688C4E026216C603DD87F2E4BAEE29"},
     {EGame::GAME_Rennsport, EncryptedPart::PakIndex, "1C7BB71631D3B0A467F7664395E81EF36A6138C4063D2BA4827728372F4998C4A4F98C0DF899429DC0D4B1D66DB6628300000000000000000000000000000000"},
     {EGame::GAME_Rennsport, EncryptedPart::PakDirectoryIndex, "E66EC40F05FBA556573D80C24017E3B6C6FEB31A7D22128AE5A2EA91DF9FEEB7A71132461827B85F03D619BDEAD4DD7F00000000000000000000000000000000"},
+    {EGame::GAME_MonsterHunterOutlanders, EncryptedPart::PakEntry, "F4739A55EF57F30705A580F71609CE86A56194069466903347583503ACA9A56AE6253A49AB47F043394DB2E38F2701D14B3F696F4B20D1A408E275E67A6DE60B"},
+    {EGame::GAME_MonsterHunterOutlanders, EncryptedPart::PakIndex, "F4739A55EF57F30705A580F71609CE86A56194069466903347583503ACA9A56AE6253A49AB47F043394DB2E38F2701D14B3F696F4B20D1A408E275E67A6DE60B"},
+    {EGame::GAME_MisaOnline, EncryptedPart::PakEntry, "96B077FD30EEF6F5BD3E1FE4F8B924A20E0868364F890FFA5B6A222C4F5D4B188F3FE61AEEC3C75CF5EE4D718275EFB24E51B63FBBF57D6FB65385A80159382C"},
+    {EGame::GAME_MisaOnline, EncryptedPart::PakIndex, "96B077FD30EEF6F5BD3E1FE4F8B924A20E0868364F890FFA5B6A222C4F5D4B188F3FE61AEEC3C75CF5EE4D718275EFB24E51B63FBBF57D6FB65385A80159382C"},
+    {EGame::GAME_GangstarMirageCity, EncryptedPart::PakEntry, "9247A8E9B5D3694C02B7781E63E98E08C1EAE9C1A0B5B4CD01A657C06D1E9FEEBB7A36F7D053C7C656E25AE1A68AD054D14D300551FA81A4B3265C0CD79D417C"},
+    {EGame::GAME_GangstarMirageCity, EncryptedPart::PakIndex, "557D23B4AA4D2561A404A0FF5C95A59206D0629CBF2BF8E0A7158F215262B4747C40BDAACFCD8BEBF051820099F6FBCE1677BB584E64CD89159584EDE8E16AE6"},
 };
 
 std::string toHex(std::span<const std::byte> data) {
@@ -222,6 +241,138 @@ TEST(snowbreakZeroKeyLeavesDataUnchanged) {
     Block stored = plain;
     REQUIRE(decryptAs(EGame::GAME_Snowbreak, AesKey{}, stored, EncryptedPart::PakIndex, "pakchunk0.pak"));
     CHECK(stored == plain);
+}
+
+namespace {
+
+AesKey makeVectorKey() {
+    AesKey key{};
+    for (std::size_t i = 0; i < key.size(); i++)
+        key[i] = static_cast<std::byte>(i * 13 + 1);
+    return key;
+}
+
+bool decryptRoco(std::span<std::byte> data, std::uint8_t strategy, bool chunked, EncryptedPart part = EncryptedPart::PakEntry) {
+    KeyRing ring;
+    ring.add(FGuid{}, makeVectorKey());
+    AesDecryptor decryptor(ring);
+    DecryptRequest request;
+    request.data = data;
+    request.part = part;
+    request.game = EGame::GAME_RocoKingdomWorld;
+    request.fileName = "Test/Some_File.uasset";
+    request.archiveName = "Paks/Some_File.pak";
+    request.strategy = strategy;
+    request.chunked = chunked;
+    return decryptor.decrypt(request).has_value();
+}
+
+//! Outputs of CUE4Parse's FConfigurableCrypto for the file name Test/Some_File.uasset, the key bytes i * 13 + 1 and the data bytes i * 7 + 3.
+constexpr std::string_view rocoVectors[] = {
+    "F1CB86ACC472AE845BBBF1DFB0C822458B070A984D019EA2C508B453B775BE97E450BACB824EE5CE348243F560E7A7615A3A7F2DCACDF830CB5AF647FF2366A2",
+    "1B791360D0D18CAD9D4C15415553A83070F38B2DAA83F3C8D2F174584041C7546A8027616342667A8001043FF4C7526E0099D8B4DADDDBE56A5772099D473327",
+    "6ABABFE3FA5B10160F2DEA03B7EC74AA9BB055BD2F1B7E613A2AE969E694575691D7167C0130D637EF2A5FE53DDD013E56D02EFCDC2CC4C9892983BEF81032BC",
+    "B585F588A2B754F0811E55061FCC469D03CEC4A8E67EF8727CD9D55AA84F5388090118C4BA4E3D2C5A2F582B0587AC57AB49A4F1C3B60719489C207846B17319",
+    "D257CC7EE07A6EBBBC15F2625FD867C626B2ADB012CBFC7C165AFF79889D9123AD1B33F96FF2AAB8C122921642B535A47A03A94FBF6A0F380DCF4949DA4AC2F3",
+    "6161998EF6AEAE90007C2009469CE40125ECD13725AE81ED96CD7760B6E04F1D260B429A0576C5129DA78C1CBAEACA7FA74D21CCEB0E27228160E1C36E5736D6",
+    "845F2E2B94C3C641838411A882D1AA126432F93D52F5D21E8D3DC0CCC366F5FD8E9BC4D22900EB884C5CF6B57F181C707EC7B305C51ABFB928E6BEE4000827B3",
+    "34AEB6758BA8AACACBDB77F8B8E6045C25C45816965AE5F3FAEC1FADED1CDF817048DB097D5F057726027125F7E758B94FB8C987E9328A58ADE618A3CC9068C2",
+    "A15FCDEBAD12A108F1BAFFB704D214D2CCC3E7E1C7B5C617837411485FB83188A3CE37B169FB5AFD4B5D7A5D6FCD72653D5197F956C4413F3DD92CD3E31CBD7E",
+    "EFD3744EFDBC16B75C5A92FE813BACDAF92E9CDEE2A416D79791A0EA80E3E0FE08577F0716E353C95DAD50DEC3D714E8DC96B8B85E68E3A171295C5B644DCDF0",
+    "9BD6B72809303F6AA7772798DCB25F3B7C18F1ED1513DF789025ED33809307DBAD3684C320545C9FF7C48CB57EC64CDA869C694CACA1F8EFC9438FA2103566FD",
+    "54EE7EABB52FEC1165F5AA5A3545378BB204727778C40E01D70639C193BEB086DD6F90282C3B7760AE2E123996298C84D4265536FE6EF0053547E275995F0D84",
+    "C700CF684D7A29B1EBBC292A1E3B72F3C274E2E7E874BE9147F6C951032E0036847625468E3EA0B58597328569AFDD54FD4F70C8CCDB97408E0E3259F649ECE4",
+    "50EA1B76647E6FB368C38B144F7D12FEDD6F90282C3B7760AE2E123996298C846496C5A66E1E8095A5F752E509CFFD74E254020708945EB167D6E931634E6056",
+    "5B0C02EA912F4B286E8D3B60201F10CDB204727778C40E01D70639C193BEB086DD6F90282C3B7760AE2E123996298C84D4265536FE6EF0053547E275995F0D84",
+    "B545A99E633B7AFA92504BAD4792A7B8DD6F90282C3B7760AE2E123996298C846496C5A66E1E8095A5F752E509CFFD74E254020708945EB167D6E931634E6056",
+};
+
+struct RocoMleVector {
+    std::uint8_t strategy;
+    bool chunked;
+    std::string_view start;
+    std::string_view chunkEdge;
+    std::string_view end;
+};
+
+//! CUE4Parse's output for 5000 data bytes: bytes 0 to 32, 4080 to 4128 and 4968 to 5000.
+constexpr RocoMleVector rocoMleVectors[] = {
+    {11, false, "B40E9E4B550FCC314595CA3A552517AB23B56DA228ECE20965704503C38AF00F",
+     "A24AEE221BF8B1E81AB1D2ADF791E18C47EF4E57474C7F08B5C9C59302A677BF6ACBEBF09AD2D5C890B0DADA238C4A45", "C412A93C6CEEF2F52C8CB8F1217C6D1C9898776569FDF94905C951940B381600"},
+    {11, true, "B40E9E4B550FCC314595CA3A552517AB23B56DA228ECE20965704503C38AF00F",
+     "8C9D1F931AF56E321A8ED027BABC7B3D74CE5E8B95CF0CF185D58A7A156557EB63F5AD62E82C22C9A5B0854383CAB04F", "314BB845EBC2D0562B0B0CD746B904C55076EE5DB8AE488CB5E1CBADDBEA7239"},
+    {15, false, "B545A99E633B7AFA92504BAD4792A7B8BFE6306FCB78E88C5EFED3E890A5EC58",
+     "A24AEE221BF8B1E81AB1D2ADF791E18C47EF4E57474C7F08B5C9C59302A677BF6ACBEBF09AD2D5C890B0DADA238C4A45", "C412A93C6CEEF2F52C8CB8F1217C6D1C9898776569FDF94905C951940B381600"},
+    {15, true, "B545A99E633B7AFA92504BAD4792A7B8BFE6306FCB78E88C5EFED3E890A5EC58",
+     "AC0C3871A1FCED9C1818F7E5E97D79C9B545A99E633B7AFA92504BAD4792A7B8BFE6306FCB78E88C5EFED3E890A5EC58", "B1CB38C56B4250D6AB8B8C57C6398445D0F66EDD382EC80C8055404D29590D88"},
+};
+
+}
+
+TEST(rocoKingdomWorldStrategiesMatchCue4Parse) {
+    for (std::size_t strategy = 0; strategy < std::size(rocoVectors); strategy++) {
+        std::array<std::byte, 64> data{};
+        for (std::size_t i = 0; i < data.size(); i++)
+            data[i] = static_cast<std::byte>(i * 7 + 3);
+        REQUIRE(decryptRoco(data, static_cast<std::uint8_t>(strategy), false));
+        CHECK(toHex(data) == rocoVectors[strategy]);
+    }
+}
+
+TEST(rocoKingdomWorldMleChunksMatchCue4Parse) {
+    for (const RocoMleVector& vector : rocoMleVectors) {
+        std::vector<std::byte> data(5000);
+        for (std::size_t i = 0; i < data.size(); i++)
+            data[i] = static_cast<std::byte>(i * 7 + 3);
+        REQUIRE(decryptRoco(data, vector.strategy, vector.chunked));
+        CHECK(toHex(std::span(data).subspan(0, 32)) == vector.start);
+        CHECK(toHex(std::span(data).subspan(4080, 48)) == vector.chunkEdge);
+        CHECK(toHex(std::span(data).subspan(4968, 32)) == vector.end);
+    }
+}
+
+TEST(rocoKingdomWorldIndexKeyComesFromArchiveName) {
+    std::array<std::byte, 64> data{};
+    for (std::size_t i = 0; i < data.size(); i++)
+        data[i] = static_cast<std::byte>(i * 7 + 3);
+    REQUIRE(decryptRoco(data, 5, false, EncryptedPart::PakIndex));
+    CHECK(toHex(data) == rocoVectors[5]);
+}
+
+TEST(rocoKingdomWorldUnknownStrategyFails) {
+    std::array<std::byte, 64> data{};
+    CHECK(!decryptRoco(data, 16, false));
+    CHECK(!decryptRoco(data, 46, false));
+}
+
+namespace {
+
+//! XXH3 of the bytes i * 7 + 3 from .NET's System.IO.Hashing, with the seeds 0 and 0x1234.
+struct Xxh3Vector {
+    std::size_t length;
+    std::uint64_t unseeded;
+    std::uint64_t seeded;
+};
+
+constexpr Xxh3Vector xxh3Vectors[] = {
+    {0, 0x2D06800538D394C2, 0xDA71BC4AEC3FBEF0},   {1, 0x13E608BC156DEFED, 0xFE3DB992FE50D077},   {3, 0xA9088DDA485B481C, 0x3BE1D39D0C62FA9C},
+    {4, 0x6D9253B16C8B1ED3, 0x92F5873456618CFC},   {8, 0x60539DB630471163, 0xD0DB50F84CB1853F},   {9, 0xFEFF668361D723A8, 0x55E3E546AE88663A},
+    {16, 0xB8C859B0F030B585, 0x92D49289E10CF4E3},  {17, 0x714A04408E79B80F, 0xD44A61992F14A6D2},  {32, 0x19FF4EE1D6BA1A55, 0x1C4882F9374E2DD1},
+    {33, 0x3E44983AD21679C8, 0xE7D9DFF76A7249E8},  {64, 0x287EB1FA9E4BE2C1, 0x70AE99C4D0328707},  {65, 0x829218DE4D798646, 0xAC49687C3F8D622B},
+    {96, 0xF084E7CFBC624743, 0x8737DDC1D6E8DD9E},  {97, 0x1DAA83271A8E7B7C, 0xB9C4CC8E967375C5},  {128, 0x67425A03650261BF, 0x657C00728D2AEA5F},
+    {129, 0xC664BF3311C6ABC4, 0x54A130B4493CB104}, {200, 0x746CD0025327BF5B, 0x13D1F03DB25C4781}, {240, 0x64556DC6B462A6CF, 0xDDC41A0FCB845B61},
+};
+
+}
+
+TEST(xxh3MatchesDotNet) {
+    for (const Xxh3Vector& vector : xxh3Vectors) {
+        std::vector<std::byte> data(vector.length);
+        for (std::size_t i = 0; i < data.size(); i++)
+            data[i] = static_cast<std::byte>(i * 7 + 3);
+        CHECK(ue5parse::hashXxh3(data) == vector.unseeded);
+        CHECK(ue5parse::hashXxh3(data, 0x1234) == vector.seeded);
+    }
 }
 
 TEST(rocoKingdomWorldDecryptReversesBitsAndKey) {
@@ -357,4 +508,137 @@ TEST(proSpiDescriptorLookupKeyMatchesCue4Parse) {
 TEST(proSpiCiphersMatchCue4Parse) {
     for (const ProSpiVector& vector : proSpiVectors)
         CHECK(decryptProSpiVector(vector));
+}
+
+TEST(aesCtrStartsAtStreamOffset) {
+    KeyRing ring;
+    ring.add(FGuid{}, makeKey());
+    AesDecryptor decryptor(ring);
+    std::array<std::byte, 64> whole{};
+    DecryptRequest request;
+    request.method = ue5parse::EncryptionMethod::AesCtr;
+    request.iv[0] = std::byte{0x5A};
+    request.data = whole;
+    REQUIRE(decryptor.decrypt(request));
+    std::array<std::byte, 35> part{};
+    request.data = part;
+    request.ctrOffset = 5;
+    REQUIRE(decryptor.decrypt(request));
+    CHECK(std::memcmp(part.data(), whole.data() + 5, part.size()) == 0);
+}
+
+TEST(chasingKaleidoRiderChaCha12StartsAtStreamOffset) {
+    KeyRing ring;
+    AesKey key{};
+    for (std::size_t i = 0; i < key.size(); i++)
+        key[i] = static_cast<std::byte>(i * 13 + 1);
+    ring.add(FGuid{}, key);
+    AesDecryptor decryptor(ring);
+    std::array<std::byte, 96> data{};
+    for (std::size_t i = 0; i < data.size(); i++)
+        data[i] = static_cast<std::byte>(i * 7 + 3);
+    DecryptRequest request;
+    request.data = data;
+    request.part = EncryptedPart::PakEntry;
+    request.game = EGame::GAME_ChasingKaleidoRIDER;
+    request.offset = 0x1234 + 40;
+    request.ctrOffset = 40;
+    REQUIRE(decryptor.decrypt(request));
+    //! The 12-round ChaCha keystream with the stream start 0x1234 as the nonce, from bytes 40 to 136.
+    CHECK(toHex(data)
+          == "CBFE248083C0CADDA7B7AB457CF7715C15B317C296732729B25BF6110964D8E3C524756E65DE32B400A2E53AFCCEC61E77BEC4F3DC359B11FFC994F1E9C3D43F8765D0"
+             "C46AA4D5108F75F6A82B6BB96DD6942A92BE7F856EF574743FF2214E78");
+}
+
+TEST(silverPalaceKeyComesFromArchiveName) {
+    std::array<std::byte, 64> data{};
+    for (std::size_t i = 0; i < data.size(); i++)
+        data[i] = static_cast<std::byte>(i * 7 + 3);
+    REQUIRE(decryptAs(EGame::GAME_SilverPalace, makeVectorKey(), data, EncryptedPart::PakEntry, "Paks/Some_File.pak"));
+    //! CUE4Parse's SilverPalaceAes output for the archive Paks/Some_File.pak.
+    CHECK(toHex(data) == "5E2BB816759F149224DDAF33C53CE6D4F15374D0E778E7290C4DC25E735AF111956F29B39DC9E75367B41E5A5FCA9D969E89755961BE429393D9AE8B96434446");
+}
+
+namespace {
+
+struct PubgMobileVector {
+    std::uint8_t method;
+    std::uint32_t keyId;
+    std::string_view expected;
+};
+
+//! Outputs of CUE4Parse's PUBGMobileSM4.Decrypt for Game/Content/Some_File.uasset and the data bytes i * 7 + 3.
+constexpr PubgMobileVector pubgMobileVectors[] = {
+    {16, 0, "E6515FC9F97772FDC2353BAD956B5EC1E611DF49698742EDC235FB2D05FB2EF1E611DF091917D21D0235FB2D350BBE616651DF090927A28D82B53B2D251B8E91"},
+    {17, 0, "87060F27CC5A01DD54E45C0D9C8D336D75F0F5B05369AFAAC31D4A18ABE46DD01C0AFC06176C54CA6BEB984E1814CA6334FBEA648F3931FF06B33502E76DD806"},
+    {17, 0x01000005, "F4C3D536A0DC696541309F566336310EA9A23D6BB3E324A0E837ED46D0E1321236C1FAA192D33540A75126F007101239F3B708275BF6E18B6111507E8D6CE6A3"},
+    {17, 0x01000036, "66FE28998DFBE37CD3EB69C434F1ADC9D5DBD79D0CDA565BD173C9A04430F216A8C0C87A1241764AECA0A044311BAD54AF837E51B460E199029F02334AB8F339"},
+    {18, 0, "E66C8C838000C98CE5DD2634A0740E6C5F190D52D6B59E29AA068BC7E7142635B48920E15C4BF7E0CBCF4AED63ED34EB315A9BD41F1AD579AFFABE3D38098B90"},
+    {31, 0, "734748E4668E19E3EBA1977B17DFBA385F37FB09EF92EF38AE98FF8FF72213477F28BEE47C4FD287FA45D96DE2C31870BBA6D64AD5951944B009F1C683DEFFD3"},
+    {45, 0, "B7EBE7AFB79568A997C25550E571E37BF598424B78743B88DAD5FA516857EA859129EB1409E28897DCD02797A53E5449BCE36C7B44CF9317D7536474B9361B67"},
+    {55, 0, "481767BA4E8CE71670E87AE04F7314D58E4CE4546DCBB97B4F8A22F098C84C0E6ABF28DFDEC7D733766457FCC0552FFBE27720F57F219B13DDCAB9CEA8520282"},
+};
+
+}
+
+TEST(pubgMobileDecryptMatchesCue4Parse) {
+    for (const PubgMobileVector& vector : pubgMobileVectors) {
+        std::array<std::byte, 64> data{};
+        for (std::size_t i = 0; i < data.size(); i++)
+            data[i] = static_cast<std::byte>(i * 7 + 3);
+        REQUIRE(decryptPubgMobile(data, "Game/Content/Some_File.uasset", vector.method, vector.keyId));
+        CHECK(toHex(data) == vector.expected);
+    }
+}
+
+TEST(pubgMobileUnknownKeysFail) {
+    std::array<std::byte, 16> data{};
+    CHECK(!decryptPubgMobile(data, "a.uasset", 56, 0));
+    CHECK(!decryptPubgMobile(data, "a.uasset", 17, 0x01000030));
+    CHECK(!decryptPubgMobile(data, "a.uasset", 19, 0));
+}
+
+TEST(pubgMobileBlockOrderMatchesCue4Parse) {
+    //! CUE4Parse's PUBGUnshuffleBlockIndex: the stored position of each logical block.
+    constexpr std::uint32_t expected[] = {10, 0, 7, 13, 2, 6, 11, 4, 12, 5, 14, 16, 8, 3, 15, 1, 9};
+    Result<std::vector<std::uint32_t>> order = getPubgMobileBlockOrder(17);
+    REQUIRE(order);
+    for (std::uint32_t logical = 0; logical < 17; logical++)
+        CHECK((*order)[expected[logical]] == logical);
+    CHECK(hasPubgMobileShuffledBlocks(17, 0x01000005));
+    CHECK(!hasPubgMobileShuffledBlocks(17, 0));
+    CHECK(hasPubgMobileShuffledBlocks(18, 0));
+    CHECK(hasPubgMobileShuffledBlocks(40, 0));
+    CHECK(!hasPubgMobileShuffledBlocks(16, 0));
+}
+
+TEST(valorantSourceFooterKeyStreamMatchesCue4Parse) {
+    std::array<std::byte, 70> footer{};
+    xorValorantSourceFooter(footer);
+    CHECK(toHex(std::span(footer).first(64))
+          == "928CF0D11A5B85013A9F85140FBE470BB6815A17B87CA6FC7E03A9F2E5C4FC08A5FF403F0188CE46D3D7D0941A0FD50A5AA115D3ECBD0C1AC606F1A26E8A2340");
+    CHECK(toHex(std::span(footer).last(6)) == "928CF0D11A5B");
+}
+
+TEST(valorantSourceDecryptMatchesCue4Parse) {
+    AesKey key{};
+    for (std::size_t i = 0; i < key.size(); i++)
+        key[i] = static_cast<std::byte>(i * 13 + 1);
+    std::array<std::byte, 64> data{};
+    for (std::size_t i = 0; i < data.size(); i++)
+        data[i] = static_cast<std::byte>(i * 7 + 3);
+    std::array<std::byte, 64> index = data;
+    REQUIRE(decryptValorantSource(data, key, false));
+    CHECK(toHex(data) == "9247A8E9B5D3694C02B7781E63E98E08C1EAE9C1A0B5B4CD01A657C06D1E9FEEBB7A36F7D053C7C656E25AE1A68AD054D14D300551FA81A4B3265C0CD79D417C");
+    REQUIRE(decryptValorantSource(index, key, true));
+    CHECK(toHex(index) == "A8D82DFDBA6D2E47B4362209DB9528F4BFE94033457148C5A45917FF6C9651A868ADE663CA5C12CC0C434F324A37DC4E174BC1A73F70A2E421AAACDDCDC6C47D");
+    std::array<std::byte, 20> unaligned{};
+    CHECK(!decryptValorantSource(unaligned, key, false));
+}
+
+TEST(valorantSourceBadKeyBlockFails) {
+    std::array<std::byte, 256> block{};
+    block.fill(std::byte{0x5A});
+    CHECK(!deriveValorantSourcePakKey(block));
+    CHECK(!deriveValorantSourcePakKey(std::span(block).first(128)));
 }
