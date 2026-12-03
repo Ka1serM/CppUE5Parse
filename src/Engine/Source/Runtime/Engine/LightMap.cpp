@@ -8,7 +8,7 @@ namespace ue5parse::runtime {
 namespace {
 
 //! A UE3 1D light map keeps its samples per vertex in bulk data, which UE5 components do not use.
-void SkipLegacyLightMap1D(FArchive& Ar) {
+void SkipUE3LightMap1D(FArchive& Ar) {
     using V3 = EUnrealEngineObjectUE3Version;
     constexpr int32 LegacyVectorSize = 12;
     TArray<FGuid> LightGuids;
@@ -105,8 +105,11 @@ FArchive& operator<<(FArchive& Ar, FLightMapRef& LightMap) {
         Ar.SkipBytes(24);
         return Ar;
     }
-    if (LightMapType == FLightMap::LMT_1D && Ar.GetGame() < EGame::GAME_UE4_0) {
-        SkipLegacyLightMap1D(Ar);
+    if (LightMapType == FLightMap::LMT_1D) {
+        if (Ar.GetGame() < EGame::GAME_UE4_0)
+            SkipUE3LightMap1D(Ar);
+        else
+            SkipLegacyLightMap1D(Ar);
         return Ar;
     }
     if (LightMapType != FLightMap::LMT_2D) {

@@ -57,10 +57,6 @@ void SkipMaterialGameData(FArchive& Ar) {
     }
 }
 
-void SkipArray(FArchive& Ar, int32 ElementSize) {
-    Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(ElementSize)) * ElementSize);
-}
-
 void SkipGearsofWarRenderGameData(FArchive& Ar) {
     SkipBulkSerializedArray(Ar);
     SkipArray(Ar, 4);

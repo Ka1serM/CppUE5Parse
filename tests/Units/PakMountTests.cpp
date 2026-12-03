@@ -770,6 +770,8 @@ TEST(theiaSourceMatchesCue4Parse) {
     MemorySource metaSource("Test.ucas.meta", meta);
     CHECK(!ue5parse::openTheiaSource(std::make_unique<MemorySource>("Test.ucas", std::vector<std::byte>(100)), metaSource, EGame::GAME_ArcRaiders));
     CHECK(!ue5parse::openTheiaSource(std::make_unique<MemorySource>("Test.ucas", std::vector<std::byte>(fileSize)), metaSource, EGame::GAME_UE5_3));
+}
+
 TEST(ue3GamesMountLooseFiles) {
     auto mount = [](EGame game) {
         std::vector<std::unique_ptr<ue5parse::FileSource>> sources;
