@@ -37,6 +37,10 @@ protected:
     void EmptyTable();
     //! Reads the data of one row and adds it, or replaces the row that has the same name.
     void LoadRow(FArchive& Ar, FName RowName);
+    uint8* NewRow() const;
+    void FreeRow(uint8* RowData) const;
+    //! Adds the row, or replaces the row that has the same name.
+    void AddRow(FName RowName, uint8* RowData);
 };
 
 USTRUCT()

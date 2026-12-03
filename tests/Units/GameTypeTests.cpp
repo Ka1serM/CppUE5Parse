@@ -24,12 +24,16 @@
 #include "Engine/Source/Runtime/CoreUObject/UObject/UnrealType.h"
 #include "Engine/Source/Runtime/Engine/StaticParameterSet.h"
 #include "Engine/Source/Runtime/RenderCore/ShaderCodeArchive.h"
+#include "GameTypes/ArenaBreakoutInfinite/MFLandscapeProxyMeshComponent.h"
 #include "GameTypes/AshesOfCreation/AoCDBCReader.h"
 #include "GameTypes/Brickadia/BrickStudGroup.h"
 #include "GameTypes/Concord/PMTimelineEvent.h"
+#include "GameTypes/DeadByDaylight/BhvrBarkNodeTemplate.h"
 #include "GameTypes/DuneAwakening/DuneStructs.h"
 #include "GameTypes/FinalFantasy7Rebirth/MemoryMappedAsset.h"
 #include "GameTypes/Lego2KDrive/LegoPartGeometry.h"
+#include "GameTypes/LordOfMysteries/KGVariantValue.h"
+#include "GameTypes/MarvelRivals/DecalChannels.h"
 #include "GameTypes/MortalKombat1/MK1Structs.h"
 #include "GameTypes/OctopathTraveler/BinaryAsset.h"
 #include "GameTypes/OuterWorlds2/PropertyDataWithObjects.h"
@@ -811,4 +815,65 @@ TEST(octopathTravelerBinaryAssetDecodesMessagePack) {
     CHECK(!rt::UBinaryAsset::DecodeMessagePack(trailing).has_value());
     const std::vector<std::uint8_t> binary = {0xC4, 0x01, 0x00};
     CHECK(!rt::UBinaryAsset::DecodeMessagePack(binary).has_value());
+}
+
+TEST(arenaBreakoutInfiniteLandscapeProxyTileReadsBoundsAndBulkIndices) {
+    std::vector<std::byte> bytes;
+    appendWords(bytes, {3, 0xFFFFFFFE});
+    const std::vector<std::byte> bounds = floatWords({-1.0f, -2.0f, -3.0f, 4.0f, 5.0f, 6.0f});
+    bytes.insert(bytes.end(), bounds.begin(), bounds.end());
+    bytes.push_back(std::byte{1});
+    appendWords(bytes, {4, 3, 0, 1, 2});
+    for (std::uint32_t edge = 0; edge < 4; edge++)
+        appendWords(bytes, {4, 1, edge + 10});
+    rt::FMemoryReaderView Ar(bytes);
+    Ar.SetGame(ue5parse::EGame::GAME_ArenaBreakoutInfinite);
+    Ar.SetUEVer(ue5parse::getPackageFileVersion(ue5parse::EGame::GAME_ArenaBreakoutInfinite));
+    rt::FMFLandscapeProxyMeshTile Tile;
+    Ar << Tile;
+    REQUIRE(!Ar.IsError());
+    CHECK(Ar.AtEnd());
+    CHECK(Tile.Coordinates.X == 3);
+    CHECK(Tile.Coordinates.Y == -2);
+    CHECK(Tile.Bounds.Max.Z == 6.0);
+    CHECK(Tile.Bounds.IsValid == 1);
+    REQUIRE(Tile.TriangleIndices.Num() == 3);
+    CHECK(Tile.TriangleIndices[2] == 2);
+    CHECK(Tile.EdgeVertexIndices[3][0] == 13);
+}
+
+TEST(deadByDaylightBarkNodeTemplateWithoutNodeReadsOnlyTheFlag) {
+    std::vector<std::byte> bytes;
+    appendWords(bytes, {0, 0xAABBCCDD});
+    rt::FMemoryReaderView Ar(bytes);
+    Ar.SetGame(ue5parse::EGame::GAME_DeadByDaylight);
+    rt::FBhvrBarkNodeTemplate Value;
+    CHECK(Value.Serialize(Ar));
+    REQUIRE(!Ar.IsError());
+    CHECK(Ar.Tell() == 4);
+    CHECK(!Value.Node.IsValid());
+    rt::FMemoryReaderView Other(bytes);
+    CHECK(!Value.Serialize(Other));
+}
+
+TEST(marvelRivalsDecalChannelsReadNothing) {
+    std::vector<std::byte> bytes;
+    appendWords(bytes, {1});
+    rt::FMemoryReaderView Ar(bytes);
+    Ar.SetGame(ue5parse::EGame::GAME_MarvelRivals);
+    rt::FDecalChannels Value;
+    CHECK(Value.Serialize(Ar));
+    CHECK(Ar.Tell() == 0);
+    rt::FMemoryReaderView Other(bytes);
+    CHECK(!Value.Serialize(Other));
+}
+
+TEST(lordOfMysteriesVariantValueIsGatedByGame) {
+    std::vector<std::byte> bytes;
+    appendWords(bytes, {1});
+    rt::FMemoryReaderView Ar(bytes);
+    Ar.SetGame(ue5parse::EGame::GAME_UE5_4);
+    rt::FKGVariantValue Value;
+    CHECK(!Value.Serialize(Ar));
+    CHECK(Ar.Tell() == 0);
 }

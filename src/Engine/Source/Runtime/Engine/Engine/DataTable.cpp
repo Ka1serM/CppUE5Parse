@@ -37,12 +37,15 @@ void UDataTable::FinishDestroy() {
 }
 
 void UDataTable::EmptyTable() {
-    for (auto& Pair : RowMap) {
-        if (RowStruct != nullptr)
-            RowStruct->DestroyStruct(Pair.Value);
-        RuntimeFree(Pair.Value);
-    }
+    for (auto& Pair : RowMap)
+        FreeRow(Pair.Value);
     RowMap.Empty();
+}
+
+void UDataTable::FreeRow(uint8* RowData) const {
+    if (RowStruct != nullptr)
+        RowStruct->DestroyStruct(RowData);
+    RuntimeFree(RowData);
 }
 
 void UDataTable::Serialize(FArchive& Ar) {
@@ -75,15 +78,23 @@ void UDataTable::Serialize(FArchive& Ar) {
 }
 
 void UDataTable::LoadRow(FArchive& Ar, FName RowName) {
+    uint8* RowData = NewRow();
+    FSerializedPropertyScope Scope(Ar, RowName, RowStruct, RowData);
+    RowStruct->SerializeItem(Ar, RowData);
+    AddRow(RowName, RowData);
+}
+
+uint8* UDataTable::NewRow() const {
     uint8* RowData =
         static_cast<uint8*>(RuntimeMalloc(static_cast<std::size_t>(RowStruct->GetStructureSize()), static_cast<std::size_t>(RowStruct->GetMinAlignment())));
     std::memset(RowData, 0, static_cast<std::size_t>(RowStruct->GetStructureSize()));
     RowStruct->InitializeStruct(RowData);
-    FSerializedPropertyScope Scope(Ar, RowName, RowStruct, RowData);
-    RowStruct->SerializeItem(Ar, RowData);
+    return RowData;
+}
+
+void UDataTable::AddRow(FName RowName, uint8* RowData) {
     if (uint8** Existing = RowMap.Find(RowName)) {
-        RowStruct->DestroyStruct(*Existing);
-        RuntimeFree(*Existing);
+        FreeRow(*Existing);
         *Existing = RowData;
         return;
     }
