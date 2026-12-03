@@ -17,6 +17,7 @@ namespace ue5parse::runtime {
 
 namespace {
 
+using V3 = EUnrealEngineObjectUE3Version;
 using V4 = EUnrealEngineObjectUE4Version;
 
 constexpr uint8 CDSF_AdjacencyData = 1;
@@ -160,6 +161,12 @@ void SkipWeightedRandomSampler(FArchive& Ar) {
     Ar.SkipBytes(4);
 }
 
+//! UE3 writes the element size of a bulk serialized array since version 453, and A.V.A Global since version 436.
+bool HasBulkSerializedElementSize(const FArchive& Ar) {
+    using V3 = EUnrealEngineObjectUE3Version;
+    return Ar.UEVer() >= V3::ADDED_BULKSERIALIZE_SANITY_CHECKING || (Ar.GetGame() == EGame::GAME_AvaGlobal && Ar.UEVer() >= V3::SHARED_SHADER_PARAMS);
+}
+
 void SkipBulkSerializedArray(FArchive& Ar) {
     int32 ElementSize = 0, Count = 0;
     Ar << ElementSize << Count;
@@ -168,6 +175,13 @@ void SkipBulkSerializedArray(FArchive& Ar) {
         return;
     }
     Ar.SkipBytes(static_cast<int64>(ElementSize) * Count);
+}
+
+void SkipBulkSerializedArray(FArchive& Ar, int32 ElementSize) {
+    if (HasBulkSerializedElementSize(Ar))
+        SkipBulkSerializedArray(Ar);
+    else
+        SkipArray(Ar, ElementSize);
 }
 
 void FNaniteResources::Serialize(FArchive& Ar) {
@@ -342,6 +356,110 @@ int64 GetStreamedGameDataSize(EGame Game) {
     }
 }
 
+}
+
+namespace {
+
+void SkipPS3StaticMeshData(FArchive& Ar) {
+    SkipArray(Ar, 4);
+    SkipArray(Ar, 4);
+    for (int32 i = 0; i < 6; i++)
+        SkipArray(Ar, 2);
+}
+
+void SerializeUE3Section(FArchive& Ar, FStaticMeshSection& Section, UObject*& OutMaterial) {
+    bool bOldEnableCollision = false;
+    Ar << OutMaterial << Section.bEnableCollision << bOldEnableCollision;
+    if (Ar.UEVer() >= V3::AddedCastShadow)
+        Ar << Section.bCastShadow;
+    Ar << Section.FirstIndex << Section.NumTriangles << Section.MinVertexIndex << Section.MaxVertexIndex;
+    if (Ar.UEVer() >= V3::STATICMESH_VERSION_16)
+        Ar << Section.MaterialIndex;
+    if (Ar.UEVer() >= V3::STATICMESH_FRAGMENTINDEX)
+        SkipArray(Ar, 8);
+    if (Ar.UEVer() < V3::ADDED_PLATFORMMESHDATA)
+        return;
+    uint8 bLoadPlatformData = 0;
+    Ar << bLoadPlatformData;
+    if (bLoadPlatformData != 0)
+        SkipPS3StaticMeshData(Ar);
+}
+
+//! Before version 364 UE3 keeps the vertices in streams that CUE4Parse does not decode.
+void SkipUE3VertexStreams(FArchive& Ar) {
+    SkipArray(Ar, 16);
+    if (Ar.UEVer() >= V3::USE_UMA_RESOURCE_ARRAY_MESH_DATA)
+        SkipArray(Ar, 4);
+    const int32 Count = Ar.ReadCount(4);
+    for (int32 i = 0; i < Count && !Ar.IsError(); i++)
+        SkipArray(Ar, 8);
+}
+
+}
+
+void FStaticMeshLODResources::SerializeUE3VertexBuffers(FArchive& Ar) {
+    const bool bSeparatePositions = Ar.UEVer() >= V3::SEPARATED_STATIC_MESH_POSITIONS;
+    if (bSeparatePositions)
+        VertexBuffers.PositionVertexBuffer.Serialize(Ar);
+    TArray<FVector3f> Positions;
+    TArray<FColor> Colors;
+    VertexBuffers.StaticMeshVertexBuffer.SerializeUE3(Ar, Positions, Colors);
+    if (!bSeparatePositions)
+        VertexBuffers.PositionVertexBuffer.Init(std::move(Positions));
+    if (Colors.Num() > 0)
+        VertexBuffers.ColorVertexBuffer.Init(std::move(Colors));
+    if (Ar.UEVer() >= V3::MovedColorFromUVItem) {
+        if (Ar.UEVer() >= V3::MESH_PAINT_SYSTEM)
+            VertexBuffers.ColorVertexBuffer.Serialize(Ar);
+        if (Ar.UEVer() < V3::REMOVED_SHADOW_VOLUMES) {
+            int32 Stride = 0, NumVertices = 0;
+            Ar << Stride << NumVertices;
+            if (NumVertices > 0)
+                SkipBulkSerializedArray(Ar, 4);
+        }
+    }
+    int32 NumVertices = 0;
+    Ar << NumVertices;
+}
+
+void FStaticMeshLODResources::SerializeUE3Buffers(FArchive& Ar) {
+    const bool bHasVertexBuffers = Ar.UEVer() >= V3::STATICMESH_VERTEXBUFFER_MERGE;
+    if (bHasVertexBuffers)
+        SerializeUE3VertexBuffers(Ar);
+    else
+        SkipUE3VertexStreams(Ar);
+    IndexBuffer.Serialize(Ar);
+    FRawStaticIndexBuffer Unused;
+    //! APB Reloaded replaces the wireframe index buffer with 8 bytes of bulk data.
+    if (Ar.GetGame() == EGame::GAME_APBReloaded)
+        Ar.SkipBytes(8);
+    else
+        Unused.Serialize(Ar);
+    if (Ar.UEVer() < V3::REMOVED_SHADOW_VOLUMES) {
+        SkipBulkSerializedArray(Ar, 16);
+        SkipArray(Ar, 1);
+    }
+    if (Ar.UEVer() > V3::CRACK_FREE_DISPLACEMENT_SUPPORT)
+        Unused.Serialize(Ar);
+    bHasBuffers = bHasVertexBuffers && !Ar.IsError();
+}
+
+void FStaticMeshLODResources::SerializeUE3(FArchive& Ar, TArray<UObject*>& OutSectionMaterials) {
+    //! APB Reloaded replaces the raw triangles with 8 bytes.
+    if (Ar.GetGame() == EGame::GAME_APBReloaded) {
+        Ar.SkipBytes(8);
+    } else if (Ar.UEVer() >= V3::AddedRawTriangles) {
+        FByteBulkData RawTriangles;
+        RawTriangles.Serialize(Ar);
+    }
+    const int32 SectionCount = Ar.ReadCount(4 * 7);
+    Sections.Empty(SectionCount);
+    OutSectionMaterials.Empty(SectionCount);
+    for (int32 i = 0; i < SectionCount && !Ar.IsError(); i++)
+        SerializeUE3Section(Ar, Sections[Sections.AddDefaulted()], OutSectionMaterials[OutSectionMaterials.Add(nullptr)]);
+    if (Ar.IsError())
+        return;
+    SerializeUE3Buffers(Ar);
 }
 
 //! Final Fantasy VII Rebirth stores its real index buffer in a versioned byte array.
@@ -919,6 +1037,10 @@ void UStaticMesh::Serialize(FArchive& Ar) {
     Super::Serialize(Ar);
     if (Ar.IsError())
         return;
+    if (Game < EGame::GAME_UE4_0) {
+        SerializeUE3(Ar);
+        return;
+    }
     FStripDataFlags StripFlags(Ar);
     bool bCooked = false;
     Ar << bCooked;
@@ -984,6 +1106,134 @@ void UStaticMesh::Serialize(FArchive& Ar) {
     if (Ar.CustomVerAtLeast(FEditorObjectVersion::GUID, FEditorObjectVersion::RefactorMeshEditorMaterials, EGame::GAME_UE4_14))
         Ar << StaticMaterials;
     SkipTrailingGameData(Ar);
+}
+
+namespace {
+
+void SkipUE3CollisionData(FArchive& Ar) {
+    const bool bShortCollisionData = Ar.UEVer() < V3::DeprecatedShortProperties || Ar.UEVer() > V3::CLEANUP_SOUNDNODEWAVE;
+    //! Dishonored keeps the kDOP nodes of the format before version 770.
+    if (Ar.UEVer() < V3::COMPACTKDOPSTATICMESH || Ar.GetGame() == EGame::GAME_Dishonored) {
+        SkipBulkSerializedArray(Ar, 24 + 4 + (bShortCollisionData ? 4 : 8));
+    } else {
+        Ar.SkipBytes(24);
+        SkipBulkSerializedArray(Ar, 6);
+    }
+    SkipBulkSerializedArray(Ar, bShortCollisionData ? 8 : 16);
+}
+
+}
+
+void UStaticMesh::SkipUE3SourceData(FArchive& Ar) {
+    bool bHaveSourceData = false;
+    Ar << bHaveSourceData;
+    if (bHaveSourceData) {
+        FStaticMeshLODResources SourceData;
+        TArray<UObject*> SourceMaterials;
+        SourceData.SerializeUE3(Ar, SourceMaterials);
+    }
+    if (Ar.UEVer() < V3::STORE_MESH_OPTIMIZATION_SETTINGS)
+        SkipArray(Ar, 4);
+    else
+        SkipArray(Ar, Ar.UEVer() < V3::ADDED_EXTRA_MESH_OPTIMIZATION_SETTINGS ? 7 : 24);
+    bool bHasBeenSimplified = false;
+    Ar << bHasBeenSimplified;
+}
+
+int32 UStaticMesh::AddUE3Material(UMaterialInterface* Material) {
+    FStaticMaterial& StaticMaterial = StaticMaterials.Emplace_GetRef();
+    StaticMaterial.MaterialInterface = Material;
+    StaticMaterial.MaterialSlotName = Material != nullptr ? Material->GetFName() : NAME_None;
+    return StaticMaterials.Num() - 1;
+}
+
+//! UE3 keeps the material in each section; a component overrides them by the section index of the first LOD.
+void UStaticMesh::AssignUE3Materials(TArray<FStaticMeshSection>& Sections, const TArray<UObject*>& SectionMaterials, bool bFirstLOD) {
+    for (int32 i = 0; i < Sections.Num(); i++) {
+        UMaterialInterface* Material = Cast<UMaterialInterface>(SectionMaterials[i]);
+        Sections[i].MaterialIndex = INDEX_NONE;
+        for (int32 Index = 0; !bFirstLOD && Index < StaticMaterials.Num() && Sections[i].MaterialIndex == INDEX_NONE; Index++)
+            if (StaticMaterials[Index].MaterialInterface == Material)
+                Sections[i].MaterialIndex = Index;
+        if (Sections[i].MaterialIndex == INDEX_NONE)
+            Sections[i].MaterialIndex = AddUE3Material(Material);
+    }
+}
+
+void UStaticMesh::SerializeUE3LODs(FArchive& Ar) {
+    const int32 LODCount = Ar.ReadCount(16);
+    RenderData->LODResources.Empty(LODCount);
+    TArray<UObject*> SectionMaterials;
+    for (int32 i = 0; i < LODCount && !Ar.IsError(); i++) {
+        FStaticMeshLODResources& LOD = RenderData->LODResources[RenderData->LODResources.AddDefaulted()];
+        LOD.SerializeUE3(Ar, SectionMaterials);
+        AssignUE3Materials(LOD.Sections, SectionMaterials, i == 0);
+    }
+}
+
+void UStaticMesh::SerializeUE3(FArchive& Ar) {
+    const EGame Game = Ar.GetGame();
+    RenderData = std::make_unique<FStaticMeshRenderData>();
+    Ar << RenderData->Bounds;
+    UObject* BodySetupObject = nullptr;
+    Ar << BodySetupObject;
+    BodySetup = reinterpret_cast<UBodySetup*>(BodySetupObject);
+    if (Ar.UEVer() < V3::REMOVE_STATICMESH_COLLISIONMODEL) {
+        UObject* CollisionModel = nullptr;
+        Ar << CollisionModel;
+    }
+    SkipUE3CollisionData(Ar);
+    int32 InternalVersion = 0;
+    Ar << InternalVersion;
+    //! Version 17 of the static mesh adds the content tags.
+    if (InternalVersion >= 17 && Ar.UEVer() < V3::REMOVED_LEGACY_CONTENT_TAGS) {
+        TArray<FName> ContentTags;
+        Ar << ContentTags;
+    }
+    if (Ar.UEVer() >= V3::STATIC_MESH_SOURCE_DATA_COPY)
+        SkipUE3SourceData(Ar);
+    if (Ar.UEVer() >= V3::TAG_MESH_PROXIES) {
+        bool bIsMeshProxy = false;
+        Ar << bIsMeshProxy;
+    }
+    SerializeUE3LODs(Ar);
+    if (Ar.IsError())
+        return;
+    int32 LODInfo = 0;
+    Ar << LODInfo;
+    //! UE3 stores the thumbnail angle as a rotator of three int32 values.
+    Ar.SkipBytes(3 * 4);
+    if (Ar.UEVer() >= V3::STATICMESH_THUMBNAIL_DISTANCE) {
+        float ThumbnailDistance = 0;
+        Ar << ThumbnailDistance;
+    }
+    if (Ar.UEVer() >= V3::STATICMESH_VERSION_18 && Game != EGame::GAME_APBReloaded) {
+        FString HighResSourceMeshName;
+        uint32 HighResSourceMeshCRC = 0;
+        Ar << HighResSourceMeshName << HighResSourceMeshCRC;
+    }
+    if (Ar.UEVer() >= V3::INTEGRATED_LIGHTMASS)
+        Ar << LightingGuid;
+    //! Dishonored changes the data after the lighting GUID in a format that is not known.
+    if (Game == EGame::GAME_Dishonored) {
+        Ar.Seek(Ar.TotalSize());
+        return;
+    }
+    if (Ar.UEVer() >= V3::PRESERVE_SMC_VERT_COLORS) {
+        int32 VertexPositionVersionNumber = 0;
+        Ar << VertexPositionVersionNumber;
+    }
+    if (Ar.UEVer() >= V3::DYNAMICTEXTUREINSTANCES)
+        SkipArray(Ar, 4);
+    if (Ar.UEVer() >= V3::KEEP_STATIC_MESH_DEGENERATES) {
+        bool bRemoveDegenerates = false;
+        Ar << bRemoveDegenerates;
+    }
+    if (Ar.UEVer() >= V3::INSTANCED_STATIC_MESH_PER_LOD_STATIC_LIGHTING) {
+        bool bPerLODStaticLightingForInstancing = false;
+        int32 ConsolePreallocateInstanceCount = 0;
+        Ar << bPerLODStaticLightingForInstancing << ConsolePreallocateInstanceCount;
+    }
 }
 
 void UStaticMesh::ConvertLegacyMaterials() {
