@@ -72,7 +72,7 @@ void SkipCardRepresentation(FArchive& Ar) {
 void SkipDistanceField5(FArchive& Ar) {
     const EGame Game = Ar.GetGame();
     const bool bFloatBounds = Game >= EGame::GAME_UE5_4 || Game == EGame::GAME_Highguard;
-    const bool bTwoMips = Game == EGame::GAME_TheFinals || Game == EGame::GAME_ArcRaiders;
+    const bool bTwoMips = Game == EGame::GAME_TheFinals || Game == EGame::GAME_TheFinalsTencent || Game == EGame::GAME_ArcRaiders;
     if (bFloatBounds) {
         FBox3f Bounds;
         Ar << Bounds;
@@ -219,21 +219,32 @@ FArchive& operator<<(FArchive& Ar, FStaticMeshSection& Section) {
     Ar << Section.bEnableCollision << Section.bCastShadow;
     if (Game == EGame::GAME_PlayerUnknownsBattlegrounds)
         Ar.SkipBytes(5);
+    if (Game == EGame::GAME_NeedForSpeedMobile) {
+        int32 Data = 0;
+        Ar << Data;
+        Section.CustomData = Data;
+    }
     if (Game == EGame::GAME_AssaultFireFuture)
         return Ar;
+    if (Game == EGame::GAME_ArenaBreakoutMobile)
+        Ar.SkipBytes(4);
     if (Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::StaticMeshSectionForceOpaqueField, EGame::GAME_UE4_25))
         Ar << Section.bForceOpaque;
-    if (Game == EGame::GAME_MortalKombat1 || Game == EGame::GAME_TheFinals || Game == EGame::GAME_ArcRaiders)
+    if (Game == EGame::GAME_MortalKombat1 || Game == EGame::GAME_TheFinals || Game == EGame::GAME_TheFinalsTencent || Game == EGame::GAME_ArcRaiders)
         Ar.SkipBytes(8);
     if (Game == EGame::GAME_BlueProtocol) {
         int16 Data = 0;
         Ar << Data;
         Section.CustomData = Data;
     }
+    if (Game == EGame::GAME_WutheringWaves)
+        SkipArray(Ar, 4);
     if (Game >= EGame::GAME_UE4_26 || Game == EGame::GAME_Back4Blood)
         Ar << Section.bVisibleInRayTracing;
     if (Game == EGame::GAME_Grounded || Game == EGame::GAME_Dauntless)
         Ar.SkipBytes(8);
+    if (Game == EGame::GAME_ValorantSource)
+        Ar.SkipBytes(12);
     if (Game >= EGame::GAME_UE5_1)
         Ar << Section.bAffectDistanceFieldLighting;
     switch (Game) {
@@ -241,7 +252,6 @@ FArchive& operator<<(FArchive& Ar, FStaticMeshSection& Section) {
     case EGame::GAME_Grounded:
     case EGame::GAME_Grounded2:
     case EGame::GAME_RacingMaster:
-    case EGame::GAME_WutheringWaves:
     case EGame::GAME_MetroAwakening:
     case EGame::GAME_Avowed:
     case EGame::GAME_OutlastTrials:
@@ -325,20 +335,38 @@ bool HasHonorofKingsWorldSectionData(const TArray<FStaticMeshLODResources>& LODs
 //! Bytes that games add after the sizes of a LOD that is not inlined.
 int64 GetStreamedGameDataSize(EGame Game) {
     switch (Game) {
-    case EGame::GAME_SuicideSquad:
-        return 29;
-    case EGame::GAME_ArenaBreakoutInfinite:
-        return 16;
     case EGame::GAME_TheFinals:
+    case EGame::GAME_TheFinalsTencent:
     case EGame::GAME_ArcRaiders:
         return 12;
+    case EGame::GAME_ArenaBreakoutMobile:
+    case EGame::GAME_GangstarMirageCity:
+    case EGame::GAME_ArenaBreakoutInfinite:
+        return 44;
+    case EGame::GAME_NeedForSpeedMobile:
+        return 32;
+    case EGame::GAME_SuicideSquad:
+        return 29;
     case EGame::GAME_StarWarsJediSurvivor:
     case EGame::GAME_DeltaForce:
         return 4;
     case EGame::GAME_FateTrigger:
         return 5;
+    case EGame::GAME_Splitgate2:
+    case EGame::GAME_Empulse:
+        return 1;
     default:
         return 0;
+    }
+}
+
+//! Need for Speed Mobile adds a list of two arrays after the buffer sizes.
+void SkipNeedForSpeedMobileBufferData(FArchive& Ar) {
+    const int32 Count = Ar.ReadCount(12);
+    for (int32 i = 0; i < Count && !Ar.IsError(); i++) {
+        Ar.SkipBytes(4);
+        SkipArray(Ar, 4);
+        SkipArray(Ar, 4);
     }
 }
 
@@ -396,7 +424,9 @@ void FStaticMeshLODResources::SerializeBuffers(FArchive& Ar) {
         Unused.Serialize(Ar);
         Unused.Serialize(Ar);
     }
-    if (Game == EGame::GAME_TheFinals || Game == EGame::GAME_ArcRaiders) {
+    if (Game == EGame::GAME_ArenaBreakoutMobile)
+        SkipBulkArrays(Ar, 4);
+    if (Game == EGame::GAME_TheFinals || Game == EGame::GAME_TheFinalsTencent || Game == EGame::GAME_ArcRaiders) {
         Unused.Serialize(Ar);
         Ar.SkipBytes(4);
     }
@@ -471,6 +501,21 @@ void FStaticMeshLODResources::SerializeLegacyBuffers(FArchive& Ar, const FStripD
     bHasBuffers = !Ar.IsError();
 }
 
+void FStaticMeshLODResources::SerializeStreamedBuffers(FArchive& Ar) {
+    FByteBulkData BulkData;
+    BulkData.Serialize(Ar);
+    if (BulkData.GetElementCount() <= 0)
+        return;
+    Result<std::vector<std::byte>> Bytes = BulkData.Read();
+    if (!Bytes)
+        return;
+    FMemoryReaderView BufferAr(*Bytes);
+    BufferAr.CopyStateFrom(Ar);
+    SerializeBuffers(BufferAr);
+    if (BufferAr.IsError())
+        bHasBuffers = false;
+}
+
 void FStaticMeshLODResources::Serialize(FArchive& Ar) {
     const EGame Game = Ar.GetGame();
     FStripDataFlags StripFlags(Ar);
@@ -480,8 +525,13 @@ void FStaticMeshLODResources::Serialize(FArchive& Ar) {
     if (Game >= EGame::GAME_UE5_6)
         Ar << SourceMeshBounds.emplace();
     Ar << MaxDeviation;
-    if (Game == EGame::GAME_ThePathless)
+    if (Game == EGame::GAME_ThePathless || Game == EGame::GAME_ARKSurvivalAscended || Game == EGame::GAME_MonsterHunterOutlanders)
         Ar.SkipBytes(4);
+    if (Game == EGame::GAME_NeedForSpeedMobile) {
+        SkipArray(Ar, 36);
+        SkipArray(Ar, 28);
+        Ar.SkipBytes(8);
+    }
     if (Ar.IsError())
         return;
     if (Game < EGame::GAME_UE4_23) {
@@ -489,11 +539,15 @@ void FStaticMeshLODResources::Serialize(FArchive& Ar) {
             SerializeLegacyBuffers(Ar, StripFlags);
         return;
     }
+    if (Game == EGame::GAME_ArenaBreakoutMobile)
+        SkipArray(Ar, 28);
     if (Game != EGame::GAME_Splitgate)
         Ar << bIsLODCookedOut;
     Ar << bBuffersInlined;
     if (Game == EGame::GAME_RogueCompany)
         bBuffersInlined = true;
+    if (Game == EGame::GAME_LordOfMysteries)
+        Ar.SkipBytes(4);
     if (Ar.IsError() || StripFlags.IsAudioVisualDataStripped() || bIsLODCookedOut)
         return;
     if (Game >= EGame::GAME_UE5_5 || Game == EGame::GAME_MetalGearSolidDelta) {
@@ -504,18 +558,7 @@ void FStaticMeshLODResources::Serialize(FArchive& Ar) {
         SerializeBuffers(Ar);
         SkipInlinedGameData(Ar, Sections);
     } else {
-        FByteBulkData BulkData;
-        BulkData.Serialize(Ar);
-        if (BulkData.GetElementCount() > 0) {
-            Result<std::vector<std::byte>> Bytes = BulkData.Read();
-            if (Bytes) {
-                FMemoryReaderView BufferAr(*Bytes);
-                BufferAr.CopyStateFrom(Ar);
-                SerializeBuffers(BufferAr);
-                if (BufferAr.IsError())
-                    bHasBuffers = false;
-            }
-        }
+        SerializeStreamedBuffers(Ar);
         if (Game == EGame::GAME_HonorofKingsWorld) {
             Ar.SkipBytes(8);
             int32 Size = 0;
@@ -528,8 +571,37 @@ void FStaticMeshLODResources::Serialize(FArchive& Ar) {
         Ar.SkipBytes((Game >= EGame::GAME_UE5_6 ? RayTracingRawDataHeaderSize : 0) + GetStreamedGameDataSize(Game));
     }
     Ar.SkipBytes(12);
-    if (Game == EGame::GAME_StarWarsJediSurvivor || Game == EGame::GAME_TheFinals || Game == EGame::GAME_ArcRaiders)
+    if (Game == EGame::GAME_StarWarsJediSurvivor || Game == EGame::GAME_TheFinals || Game == EGame::GAME_TheFinalsTencent || Game == EGame::GAME_ArcRaiders)
         Ar.SkipBytes(4);
+    if (Game == EGame::GAME_NeedForSpeedMobile)
+        SkipNeedForSpeedMobileBufferData(Ar);
+}
+
+bool FStaticMeshLODResources::SerializeDeadIsland2(FArchive& Ar) {
+    FStripDataFlags StripFlags(Ar);
+    Ar << Sections << MaxDeviation;
+    Ar.SkipBytes(4);
+    bool bHasPlatformLODs = false;
+    Ar << bHasPlatformLODs;
+    if (bHasPlatformLODs) {
+        bool bPlatformLODs = false;
+        Ar << bPlatformLODs;
+        return true;
+    }
+    Ar << bBuffersInlined;
+    if (Ar.IsError() || StripFlags.IsAudioVisualDataStripped())
+        return false;
+    if (bBuffersInlined) {
+        SerializeBuffers(Ar);
+        Ar.SkipBytes(4);
+    } else {
+        SerializeStreamedBuffers(Ar);
+        Ar.SkipBytes(8 + 4 * 4 + 2 * 4 + 2 * 4 + 5 * 2 * 4);
+        if (HasTessellation(Ar))
+            Ar.SkipBytes(2 * 4);
+    }
+    Ar.SkipBytes(12);
+    return false;
 }
 
 void FStaticMeshRenderData::SerializeDistanceFields(FArchive& Ar) {
@@ -544,7 +616,7 @@ void FStaticMeshRenderData::SerializeDistanceFields(FArchive& Ar) {
     }
     const EGame Game = Ar.GetGame();
     const bool bDistanceField5 = Game >= EGame::GAME_UE5_0 || Game == EGame::GAME_TerminullBrigade || Game == EGame::GAME_WutheringWaves;
-    const bool bEmbark = Game == EGame::GAME_TheFinals || Game == EGame::GAME_ArcRaiders;
+    const bool bEmbark = Game == EGame::GAME_TheFinals || Game == EGame::GAME_TheFinalsTencent || Game == EGame::GAME_ArcRaiders;
     for (int32 i = 0; i < LODResources.Num() && !Ar.IsError(); i++) {
         bool bValid = false;
         Ar << bValid;
@@ -609,6 +681,8 @@ int32 GetScreenSizeCount(EGame Game) {
         return 16;
     if (Game == EGame::GAME_Stalker2)
         return 14;
+    if (Game == EGame::GAME_TheBloodofDawnwalker)
+        return 2;
     return Game >= EGame::GAME_UE4_9 ? 8 : 4;
 }
 
@@ -694,7 +768,128 @@ void ScaleDaysGonePositions(FArchive& Ar, TArray<FStaticMeshLODResources>& LODRe
 
 }
 
-//! Undawn keeps each LOD in its own bulk data, or inline when the bulk data is empty.
+namespace {
+
+void SerializeLODResources(FArchive& Ar, TArray<FStaticMeshLODResources>& LODResources) {
+    const int32 LODCount = Ar.ReadCount(16);
+    LODResources.Empty(LODCount);
+    for (int32 i = 0; i < LODCount && !Ar.IsError(); i++)
+        LODResources[LODResources.AddDefaulted()].Serialize(Ar);
+}
+
+void SkipNestedArrays(FArchive& Ar, int32 ElementSize) {
+    const int32 Count = Ar.ReadCount(4);
+    for (int32 i = 0; i < Count && !Ar.IsError(); i++)
+        SkipArray(Ar, ElementSize);
+}
+
+//! Delta Force adds arrays of its own to the Nanite resources of its UE 4.27 static meshes.
+void SkipDeltaForceNaniteResources(FArchive& Ar) {
+    constexpr uint32 StreamingDataInDDC = 0x4;
+    FStripDataFlags StripFlags(Ar);
+    if (StripFlags.IsAudioVisualDataStripped())
+        return;
+    uint32 ResourceFlags = 0;
+    Ar << ResourceFlags;
+    if ((ResourceFlags & StreamingDataInDDC) == 0) {
+        FByteBulkData StreamablePages;
+        StreamablePages.Serialize(Ar);
+    }
+    for (const int32 ElementSize : {1, 20, 224, 4, 2, 48, 4, 16, 4})
+        SkipArray(Ar, ElementSize);
+    FBoxSphereBounds MeshBounds;
+    Ar << MeshBounds;
+    SkipArray(Ar, 2);
+    Ar.SkipBytes(5 * 4 + 2 * 2 + 4 + 8);
+    for (const int32 ElementSize : {12, 4, 8, 16, 4})
+        SkipNestedArrays(Ar, ElementSize);
+    SkipArray(Ar, 4);
+    Ar.SkipBytes(8);
+    SkipArray(Ar, 4);
+}
+
+void SkipDeltaForceCardRepresentations(FArchive& Ar, int32 LODCount) {
+    FStripDataFlags StripFlags(Ar);
+    if (StripFlags.IsAudioVisualDataStripped() || StripFlags.IsClassDataStripped(2))
+        return;
+    for (int32 i = 0; i < LODCount && !Ar.IsError(); i++) {
+        bool bValid = false;
+        Ar << bValid;
+        if (!bValid)
+            continue;
+        FBox Bounds;
+        bool bMostlyTwoSided = false;
+        Ar << Bounds << bMostlyTwoSided;
+        SkipArray(Ar, 5 * 12 + 1);
+    }
+}
+
+void SkipDeltaForceDistanceFields(FArchive& Ar, int32 LODCount) {
+    FStripDataFlags StripFlags(Ar);
+    if (StripFlags.IsAudioVisualDataStripped() || StripFlags.IsClassDataStripped(1))
+        return;
+    for (int32 i = 0; i < LODCount && !Ar.IsError(); i++) {
+        bool bValid = false;
+        Ar << bValid;
+        if (bValid)
+            SkipDistanceField5(Ar);
+    }
+}
+
+}
+
+//! Delta Force writes ray tracing and fallback LODs after the LODs and a fixed set of fields after them.
+void FStaticMeshRenderData::SerializeDeltaForce(FArchive& Ar) {
+    SerializeLODResources(Ar, LODResources);
+    TArray<FStaticMeshLODResources> RayTracingLODs;
+    SerializeLODResources(Ar, RayTracingLODs);
+    TArray<FStaticMeshLODResources> FallbackLODs;
+    SerializeLODResources(Ar, FallbackLODs);
+    Ar << NumInlinedLODs;
+    SkipDeltaForceNaniteResources(Ar);
+    SkipDeltaForceCardRepresentations(Ar, LODResources.Num());
+    SkipDeltaForceDistanceFields(Ar, LODResources.Num());
+    bool bCustom = false;
+    Ar << Bounds << bLODsShareStaticLighting << bCustom;
+    for (float& Size : ScreenSize) {
+        bool bCooked = false;
+        Ar << bCooked << Size;
+    }
+}
+
+//! Dead Island 2 counts the platform LODs with the LODs and keeps the last platform LOD of each LOD.
+void FStaticMeshRenderData::SerializeDeadIsland2(FArchive& Ar) {
+    constexpr int32 PlatformLODCount = 3;
+    const int32 RecordCount = Ar.ReadCount(16);
+    LODResources.Empty(RecordCount);
+    for (int32 Record = 0; Record < RecordCount && !Ar.IsError();) {
+        FStaticMeshLODResources LOD;
+        const bool bHasPlatformLODs = LOD.SerializeDeadIsland2(Ar);
+        Record++;
+        for (int32 i = 0; bHasPlatformLODs && i < PlatformLODCount && Record < RecordCount && !Ar.IsError(); i++, Record++) {
+            LOD = FStaticMeshLODResources();
+            LOD.SerializeDeadIsland2(Ar);
+        }
+        LODResources.Add(std::move(LOD));
+    }
+    Ar << NumInlinedLODs;
+    FStripDataFlags StripFlags(Ar);
+    if (!StripFlags.IsAudioVisualDataStripped() && !StripFlags.IsClassDataStripped(1)) {
+        bool bValid = false;
+        Ar << bValid;
+        if (bValid)
+            SkipDistanceField4(Ar);
+    }
+    Ar << Bounds;
+    if (!Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::TextureStreamingMeshUVChannelData, EGame::GAME_UE4_14))
+        Ar.SkipBytes(4 * MaxStreamingTexCoords + 4);
+    for (float& Size : ScreenSize) {
+        bool bCooked = false;
+        Ar << bCooked << Size;
+    }
+}
+
+//! Undawn and PUBG Lite keep each LOD in its own bulk data, or inline when the bulk data is empty.
 void FStaticMeshRenderData::SerializeUndawnLODs(FArchive& Ar) {
     const int32 LODCount = Ar.ReadCount(16);
     LODResources.Empty(LODCount);
@@ -707,7 +902,7 @@ void FStaticMeshRenderData::SerializeUndawnLODs(FArchive& Ar) {
             return;
         if (BulkData.GetElementCount() > 0) {
             Result<std::vector<std::byte>> Bytes = BulkData.Read();
-            if (Bytes) {
+            if (Bytes && !Bytes->empty()) {
                 FMemoryReaderView LODAr(*Bytes);
                 LODAr.CopyStateFrom(Ar);
                 LOD.Serialize(LODAr);
@@ -723,6 +918,14 @@ void FStaticMeshRenderData::SerializeUndawnLODs(FArchive& Ar) {
 
 void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
     const EGame Game = Ar.GetGame();
+    if (Game == EGame::GAME_DeadIsland2) {
+        SerializeDeadIsland2(Ar);
+        return;
+    }
+    if (Game == EGame::GAME_DeltaForce) {
+        SerializeDeltaForce(Ar);
+        return;
+    }
     if (bStreamableLODs) {
         SerializeStreamableLODs(Ar);
         if (Game == EGame::GAME_WeHappyFew) {
@@ -747,14 +950,10 @@ void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
             return;
     }
     SkipLeadingRenderData(Ar);
-    if (Game == EGame::GAME_Undawn) {
+    if (Game == EGame::GAME_Undawn || Game == EGame::GAME_PUBGLite)
         SerializeUndawnLODs(Ar);
-    } else {
-        const int32 LODCount = Ar.ReadCount(16);
-        LODResources.Empty(LODCount);
-        for (int32 i = 0; i < LODCount && !Ar.IsError(); i++)
-            LODResources[LODResources.AddDefaulted()].Serialize(Ar);
-    }
+    else
+        SerializeLODResources(Ar, LODResources);
     if (Game >= EGame::GAME_UE4_23)
         Ar << NumInlinedLODs;
     if (Game >= EGame::GAME_UE5_0) {
@@ -783,11 +982,14 @@ void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
     if (Game == EGame::GAME_ArenaBreakoutInfinite)
         SkipArenaBreakoutInfiniteData(Ar, LODResources.Num());
     Ar << Bounds;
+    for (FStaticMeshLODResources& LOD : LODResources)
+        LOD.VertexBuffers.PositionVertexBuffer.ApplyBounds(Bounds);
     if (Game == EGame::GAME_RocoKingdomWorld)
         ScaleRocoKingdomWorldPositions(LODResources, Bounds);
     //! UE 4.15 does not write bLODsShareStaticLighting.
     if (Game < EGame::GAME_UE4_15 || Game >= EGame::GAME_UE4_16) {
-        if (Game >= EGame::GAME_UE5_6 || Game == EGame::GAME_GrayZoneWarfare || Game == EGame::GAME_HighOnLife2 || Game == EGame::GAME_Gothic1Remake) {
+        if (Game >= EGame::GAME_UE5_6 || Game == EGame::GAME_GrayZoneWarfare || Game == EGame::GAME_HighOnLife2 || Game == EGame::GAME_Gothic1Remake
+            || Game == EGame::GAME_TheBloodofDawnwalker) {
             uint8 RenderDataFlags = 0;
             Ar << RenderDataFlags;
             bLODsShareStaticLighting = (RenderDataFlags & 1) != 0;
@@ -802,9 +1004,9 @@ void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
     //! Abzu streams four UV sets instead of eight.
     if (!Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::TextureStreamingMeshUVChannelData, EGame::GAME_UE4_14))
         Ar.SkipBytes(4 * (Game == EGame::GAME_Abzu ? 4 : MaxStreamingTexCoords) + 4);
-    if (Game == EGame::GAME_DeltaForce || Game == EGame::GAME_DeadzoneRogue)
+    if (Game == EGame::GAME_DeadzoneRogue)
         Ar.SkipBytes(4);
-    if (Game == EGame::GAME_InfinityNikki)
+    if (Game == EGame::GAME_InfinityNikki || Game == EGame::GAME_RogueCompany)
         Ar.SkipBytes(8);
     const int32 ScreenSizeCount = GetScreenSizeCount(Game);
     for (int32 i = 0; i < ScreenSizeCount; i++) {
@@ -818,7 +1020,7 @@ void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
             ScreenSize[i] = Size;
         if (Game == EGame::GAME_HogwartsLegacy)
             Ar.SkipBytes(8);
-        if (Game == EGame::GAME_VisionsofMana)
+        if (Game == EGame::GAME_VisionsofMana || Game == EGame::GAME_ValorantSource)
             Ar.SkipBytes(4);
     }
     if (Game == EGame::GAME_Borderlands3)
@@ -841,7 +1043,7 @@ FArchive& operator<<(FArchive& Ar, FStaticMaterial& Material) {
         Ar << Overlay;
         Material.OverlayMaterialInterface = Cast<UMaterialInterface>(Overlay);
     }
-    if (Ar.GetGame() == EGame::GAME_FragPunk || Ar.GetGame() == EGame::GAME_WorldofJadeDynasty)
+    if (Ar.GetGame() == EGame::GAME_FragPunk || Ar.GetGame() == EGame::GAME_WorldofJadeDynasty || Ar.GetGame() == EGame::GAME_SleeplessWilds)
         Ar.SkipBytes(4);
     return Ar;
 }
@@ -867,8 +1069,17 @@ void UStaticMesh::SkipOccluderData(FArchive& Ar) {
         return;
     }
     case EGame::GAME_CrystalOfAtlan:
+    case EGame::GAME_GangstarMirageCity:
     case EGame::GAME_RocoKingdomWorld:
         SkipBulkArrays(Ar, 3);
+        return;
+    case EGame::GAME_NeedForSpeedMobile:
+        SkipBulkArrays(Ar, 3);
+        SkipNeedForSpeedMobileBufferData(Ar);
+        return;
+    case EGame::GAME_ArenaBreakoutMobile:
+    case EGame::GAME_ValorantSource:
+        SkipBulkArrays(Ar, 2);
         return;
     case EGame::GAME_Farlight84: {
         SkipBulkArrays(Ar, 2);
@@ -897,6 +1108,7 @@ void SkipTrailingGameData(FArchive& Ar) {
         return;
     case EGame::GAME_Farlight84:
     case EGame::GAME_DuneAwakening:
+    case EGame::GAME_TheVanishingofEthanCarter:
         Ar.SkipBytes(4);
         return;
     case EGame::GAME_DaysGone: {
@@ -905,6 +1117,51 @@ void SkipTrailingGameData(FArchive& Ar) {
         Ar.SkipBytes(static_cast<int64>(Count) * 4 + 4);
         return;
     }
+    case EGame::GAME_GangstarMirageCity:
+        Ar.SkipBytes(4);
+        for (const int32 ElementSize : {4, 28, 4, 4, 2})
+            SkipArray(Ar, ElementSize);
+        Ar.SkipBytes(20);
+        return;
+    default:
+        return;
+    }
+}
+
+//! Bytes that games add after the occluder data of a static mesh.
+void SkipOccluderGameData(FArchive& Ar) {
+    bool bHasData = false;
+    switch (Ar.GetGame()) {
+    case EGame::GAME_FateTrigger:
+    case EGame::GAME_GhostsofTabor:
+    case EGame::GAME_Aion2:
+    case EGame::GAME_Bringer:
+        Ar.SkipBytes(4);
+        return;
+    case EGame::GAME_TheFinals:
+    case EGame::GAME_TheFinalsTencent:
+    case EGame::GAME_ArcRaiders:
+        Ar << bHasData;
+        if (bHasData)
+            SkipBulkArrays(Ar, 5);
+        return;
+    case EGame::GAME_ValorantSource: {
+        Ar << bHasData;
+        if (!bHasData)
+            return;
+        const int32 Count = Ar.ReadCount(68);
+        for (int32 i = 0; i < Count && !Ar.IsError(); i++) {
+            Ar.SkipBytes(64);
+            SkipArray(Ar, 16);
+        }
+        SkipArray(Ar, 12);
+        return;
+    }
+    case EGame::GAME_PUBGLite:
+        Ar << bHasData;
+        if (bHasData)
+            SkipBulkArrays(Ar, 2);
+        return;
     default:
         return;
     }
@@ -925,7 +1182,7 @@ void UStaticMesh::Serialize(FArchive& Ar) {
     UObject* BodySetupObject = nullptr;
     if (Game == EGame::GAME_WutheringWaves && GetLoadedBoolPropertyValue(Ar, this, FName("bUseStandaloneBodySetup")))
         BodySetupObject = GetLoadedObjectPropertyValue(Ar, this, FName("StandaloneBodySetup"));
-    else
+    else if (Game != EGame::GAME_GhostwireTokyo || FindLoadedPropertyValue(Ar, GetClass(), this, FName("bTngUseBodySetup")).Property == nullptr)
         Ar << BodySetupObject;
     BodySetup = reinterpret_cast<UBodySetup*>(BodySetupObject);
     if (Ar.UEVer() >= V4::STATIC_MESH_STORE_NAV_COLLISION && Game != EGame::GAME_GearsOfWar4 && Game != EGame::GAME_TEKKEN7 && Game != EGame::GAME_Farlight84
@@ -959,19 +1216,12 @@ void UStaticMesh::Serialize(FArchive& Ar) {
         if (bHasKuroLODDistance)
             Ar.SkipBytes(64);
     }
-    if (Game == EGame::GAME_RocoKingdomWorld)
+    if (Game == EGame::GAME_RocoKingdomWorld || Game == EGame::GAME_SilverPalace)
         Ar.SkipBytes(4);
     //! Dream Star removed the occluder data.
     if (bCooked && Game >= EGame::GAME_UE4_20 && Game < EGame::GAME_UE5_0 && Game != EGame::GAME_DreamStar)
         SkipOccluderData(Ar);
-    if (Game == EGame::GAME_FateTrigger || Game == EGame::GAME_GhostsofTabor || Game == EGame::GAME_Aion2)
-        Ar.SkipBytes(4);
-    if (Game == EGame::GAME_TheFinals || Game == EGame::GAME_ArcRaiders) {
-        bool bHasData = false;
-        Ar << bHasData;
-        if (bHasData)
-            SkipBulkArrays(Ar, 5);
-    }
+    SkipOccluderGameData(Ar);
     if (Ar.UEVer() >= V4::SPEEDTREE_STATICMESH)
         Ar << bHasSpeedTreeWind;
     if (bHasSpeedTreeWind) {
@@ -982,7 +1232,13 @@ void UStaticMesh::Serialize(FArchive& Ar) {
         ConvertLegacyMaterials();
         return;
     }
-    if (Ar.CustomVerAtLeast(FEditorObjectVersion::GUID, FEditorObjectVersion::RefactorMeshEditorMaterials, EGame::GAME_UE4_14))
+    if (Ar.CustomVerAtLeast(FEditorObjectVersion::GUID, FEditorObjectVersion::RefactorMeshEditorMaterials, EGame::GAME_UE4_14)) {
+        if (Game == EGame::GAME_MonsterHunterOutlanders)
+            Ar.SkipBytes(4);
+        Ar << StaticMaterials;
+    }
+    //! Tamas: Shadowveil writes the static materials twice and uses the second list.
+    if (Game == EGame::GAME_TamasShadowveil)
         Ar << StaticMaterials;
     SkipTrailingGameData(Ar);
 }

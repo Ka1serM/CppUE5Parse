@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "CppUE5Parse/Core/ByteReader.h"
+#include "CppUE5Parse/Package/Package.h"
 #include "Engine/Source/Runtime/Core/UObject/DevObjectVersion.h"
 #include "Engine/Source/Runtime/CoreUObject/Serialization/BulkData.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/LinkerLoad.h"
@@ -50,7 +51,7 @@ bool HasTessellation(const FArchive& Ar) {
     return !Ar.CustomVerAtLeast(FUE5ReleaseStreamObjectVersion::GUID, FUE5ReleaseStreamObjectVersion::RemovingTessellation, EGame::GAME_UE5_0);
 }
 
-//! Intermediate 4.25 and 4.26 engine builds already store the 4.27 ray tracing data.
+//! UE 4.27 adds ray tracing data to the LOD buffers; some UE 4.25 and 4.26 games have it too.
 bool HasRayTracingData(EGame Game) {
     switch (Game) {
     case EGame::GAME_UE4_25_Plus:
@@ -469,6 +470,8 @@ int64 GetRenderSectionGameDataSize(EGame Game) {
     case EGame::GAME_BladeAndSoul:
     case EGame::GAME_SYNCED:
     case EGame::GAME_StarWarsHunters:
+    case EGame::GAME_NeedForSpeedMobile:
+    case EGame::GAME_ValorantSource:
         return 4;
     case EGame::GAME_FragPunk:
     case EGame::GAME_InfinityNikki:
@@ -481,9 +484,44 @@ int64 GetRenderSectionGameDataSize(EGame Game) {
         return 18;
     case EGame::GAME_SuicideSquad:
         return 11;
+    case EGame::GAME_LordOfMysteries:
+        return 32;
     default:
         return 0;
     }
+}
+
+//! Wuthering Waves 3.6 adds an int32 after RecomputeTangentsVertexMaskChannel; only those packages reference this name.
+bool HasWutheringWavesLODBias(FArchive& Ar) {
+    const FLinkerLoad* Linker = Ar.GetLinker();
+    if (Linker == nullptr)
+        return false;
+    const FName PackedData2("KuroRuntimeLODBias_PackedData2");
+    return std::ranges::any_of(Linker->GetPackage().getNameMap(), [&](const FName& Name) { return Name == PackedData2; });
+}
+
+void SkipGearsofWarSectionData(FArchive& Ar) {
+    const int32 NumGroups = Ar.ReadCount(146);
+    for (int32 Group = 0; Group < NumGroups && !Ar.IsError(); Group++) {
+        Ar.SkipBytes(112);
+        const int32 NumEntries = Ar.ReadCount(20);
+        for (int32 Entry = 0; Entry < NumEntries && !Ar.IsError(); Entry++) {
+            Ar.SkipBytes(16);
+            SkipArray(Ar, 3);
+        }
+        for (const int32 ElementSize : {3, 3, 4, 4})
+            SkipArray(Ar, ElementSize);
+        Ar.SkipBytes(30);
+    }
+    Ar.SkipBytes(4);
+    const int32 NumItems = Ar.ReadCount(168);
+    for (int32 Item = 0; Item < NumItems && !Ar.IsError(); Item++) {
+        Ar.SkipBytes(160);
+        SkipArray(Ar, 3);
+        Ar.SkipBytes(4);
+    }
+    SkipArray(Ar, 3);
+    SkipArray(Ar, 7);
 }
 
 }
@@ -499,16 +537,20 @@ FArchive& operator<<(FArchive& Ar, FSkelMeshRenderSection& Section) {
     Ar << Section.bRecomputeTangent;
     if (Ar.CustomVerAtLeast(FRecomputeTangentCustomVersion::GUID, FRecomputeTangentCustomVersion::RecomputeTangentVertexColorMask, EGame::GAME_UE4_26))
         Ar << Section.RecomputeTangentsVertexMaskChannel;
+    if (Game == EGame::GAME_WutheringWaves && HasWutheringWavesLODBias(Ar))
+        Ar.SkipBytes(4);
     if (Game == EGame::GAME_DeltaForce)
         Ar.SkipBytes(3);
     if (Game == EGame::GAME_BigRumbleBoxingCreedChampions)
         Ar.SkipBytes(4);
     Ar << Section.bCastShadow;
     if (Game == EGame::GAME_FinalFantasy7Rebirth || Game == EGame::GAME_HogwartsLegacy || Game == EGame::GAME_Snowbreak
-        || Game == EGame::GAME_ChasingKaleidoRIDER)
+        || Game == EGame::GAME_ChasingKaleidoRIDER || Game == EGame::GAME_NeedForSpeedMobile)
         Ar.SkipBytes(4);
     if (Ar.CustomVerAtLeast(FUE5MainStreamObjectVersion::GUID, FUE5MainStreamObjectVersion::SkelMeshSectionVisibleInRayTracingFlagAdded, EGame::GAME_UE5_0))
         Ar << Section.bVisibleInRayTracing;
+    if (Game == EGame::GAME_MonsterHunterOutlanders)
+        Ar.SkipBytes(4);
     Ar << Section.BaseVertexIndex;
     const bool bClothMappingLODs =
         Ar.CustomVerAtLeast(FUE5ReleaseStreamObjectVersion::GUID, FUE5ReleaseStreamObjectVersion::AddClothMappingLODBias, EGame::GAME_UE5_0);
@@ -519,6 +561,10 @@ FArchive& operator<<(FArchive& Ar, FSkelMeshRenderSection& Section) {
             Section.bHasClothingData = true;
         Ar.SkipBytes(static_cast<int64>(Count) * MeshToMeshVertDataSize);
     }
+    if (Game == EGame::GAME_GearsofWarEDay)
+        SkipGearsofWarSectionData(Ar);
+    if (Game == EGame::GAME_TamasShadowveil)
+        Ar.SkipBytes(8);
     Ar << Section.BoneMap << Section.NumVertices << Section.MaxBoneInfluences;
     //! UE 5.8 packs bUnifiedBoneMap into the top bit of MaxBoneInfluences.
     if (Ar.GetGame() >= EGame::GAME_UE5_8) {
@@ -541,14 +587,41 @@ FArchive& operator<<(FArchive& Ar, FSkelMeshRenderSection& Section) {
         Ar << Data;
         Section.CustomData = Data;
     }
+    if (Game == EGame::GAME_DeadIsland2) {
+        SkipArray(Ar, 18);
+        Ar.SkipBytes(2);
+    }
     Ar.SkipBytes(GetRenderSectionGameDataSize(Game));
     return Ar;
 }
 
 namespace {
 
+template <class T>
+T Peek(FArchive& Ar) {
+    const int64 Position = Ar.Tell();
+    T Value{};
+    Ar << Value;
+    Ar.Seek(Position);
+    return Value;
+}
+
+void SkipDeadIsland2VertexData(FArchive& Ar) {
+    Ar.SkipBytes(8);
+    int32 NumVertices = 0;
+    Ar << NumVertices;
+    if (NumVertices > 0)
+        SkipBulkSerializedArray(Ar);
+    bool bUnknown = false;
+    Ar << bUnknown;
+}
+
 //! Buffers that games add after the inlined data of a LOD.
 void SkipInlinedGameData(FArchive& Ar) {
+    if (Ar.GetGame() == EGame::GAME_DeadIsland2) {
+        SkipDeadIsland2VertexData(Ar);
+        return;
+    }
     if (Ar.GetGame() == EGame::GAME_RogueCompany) {
         Ar.SkipBytes(12);
         int32 ElementSize = 0, ElementCount = 0;
@@ -566,6 +639,26 @@ void SkipInlinedGameData(FArchive& Ar) {
     for (int32 i = 0; i < 7 && !Ar.IsError(); i++)
         SkipBulkSerializedArray(Ar);
     Ar.SkipBytes(8);
+}
+
+}
+
+namespace {
+
+int64 GetAvailabilityInfoGameDataSize(EGame Game) {
+    switch (Game) {
+    case EGame::GAME_NeedForSpeedMobile:
+        return 32;
+    case EGame::GAME_MonsterHunterOutlanders:
+        return 28;
+    case EGame::GAME_StarWarsJediSurvivor:
+        return 4;
+    case EGame::GAME_Splitgate2:
+    case EGame::GAME_Empulse:
+        return 1;
+    default:
+        return 0;
+    }
 }
 
 }
@@ -593,6 +686,9 @@ void FSkeletalMeshLODRenderData::SerializeStreamedData(FArchive& Ar, bool bHasVe
     const EGame Game = Ar.GetGame();
     if (Game == EGame::GAME_EvilWest)
         Ar.SkipBytes(22);
+    //! Gears of War: E-Day can leave out the color buffer of a mesh that has vertex colors.
+    if (Game == EGame::GAME_GearsofWarEDay && Peek<int32>(Ar) == 0)
+        bHasVertexColors = false;
     if (bHasVertexColors)
         StaticVertexBuffers.ColorVertexBuffer.Serialize(Ar);
     if (HasTessellation(Ar) && !StripFlags.IsClassDataStripped(CDSF_AdjacencyData) && Game != EGame::GAME_GTATheTrilogyDefinitiveEdition
@@ -626,7 +722,55 @@ void FSkeletalMeshLODRenderData::SerializeStreamedData(FArchive& Ar, bool bHasVe
         SkipVertexAttributeBuffers(Ar);
     if (Ar.CustomVerAtLeast(FFortniteMainBranchObjectVersion::GUID, FFortniteMainBranchObjectVersion::SkeletalHalfEdgeData, EGame::GAME_UE5_4))
         SkipHalfEdgeBuffer(Ar);
+    if (Game == EGame::GAME_DeadIsland2 && !Ar.IsError())
+        ConvertDeadIsland2Indices(Ar);
     bHasBuffers = !Ar.IsError();
+}
+
+//! Dead Island 2 can store section indices relative to the first vertex of the section.
+void FSkeletalMeshLODRenderData::ConvertDeadIsland2Indices(FArchive& Ar) {
+    TArray<uint32>& Indices = MultiSizeIndexContainer.GetIndices();
+    for (const FSkelMeshRenderSection& Section : RenderSections) {
+        const uint64 First = Section.BaseIndex;
+        const uint64 Count = static_cast<uint64>(Section.NumTriangles) * 3;
+        if (Count == 0 || First + Count > static_cast<uint64>(Indices.Num()))
+            continue;
+        const std::span<uint32> SectionIndices(&Indices[static_cast<int32>(First)], Count);
+        const auto [Min, Max] = std::ranges::minmax(SectionIndices);
+        if (Min >= Section.BaseVertexIndex && Max < static_cast<uint64>(Section.BaseVertexIndex) + Section.NumVertices)
+            continue;
+        if (Max >= Section.NumVertices) {
+            Ar.SetError(ErrorCode::InvalidData, "FSkeletalMeshLODRenderData.DeadIsland2Indices");
+            return;
+        }
+        for (uint32& Index : SectionIndices)
+            Index += Section.BaseVertexIndex;
+    }
+}
+
+//! Gangstar Mirage City writes its own availability info, so the layout is found from the values.
+void FSkeletalMeshLODRenderData::SerializeGangstarAvailabilityInfo(FArchive& Ar, bool bAdjacencyDataStripped) {
+    Ar.SkipBytes(bAdjacencyDataStripped ? 22 : 27);
+    Ar.SkipBytes(Peek<uint8>(Ar) != 0 ? 13 : 9);
+    switch (Peek<uint16>(Ar)) {
+    case 0:
+        Ar.SkipBytes(47);
+        break;
+    case 1:
+        Ar.SkipBytes(35);
+        break;
+    case 256:
+        Ar.SkipBytes(58);
+        break;
+    default:
+        Ar.SetError(ErrorCode::InvalidData, "FSkeletalMeshLODRenderData.GangstarAvailabilityInfo");
+        return;
+    }
+    if (HasClothData() || Peek<int32>(Ar) == 0) {
+        SkipArray(Ar, 8);
+        Ar.SkipBytes(8);
+    }
+    Ar.SkipBytes(16);
 }
 
 void FSkeletalMeshLODRenderData::SerializeAvailabilityInfo(FArchive& Ar, bool bAdjacencyDataStripped) {
@@ -636,8 +780,7 @@ void FSkeletalMeshLODRenderData::SerializeAvailabilityInfo(FArchive& Ar, bool bA
         Ar.SkipBytes(IndexMetaDataSize);
     Ar.SkipBytes(4 * 4 + 4 * 2 + 4 * 2);
     SkinWeightVertexBuffer.SerializeMetaData(Ar);
-    if (Ar.GetGame() == EGame::GAME_StarWarsJediSurvivor)
-        Ar.SkipBytes(4);
+    Ar.SkipBytes(GetAvailabilityInfoGameDataSize(Ar.GetGame()));
     if (HasClothData()) {
         SkipArray(Ar, GetClothIndexMappingSize(Ar));
         Ar.SkipBytes(4 + 4);
@@ -869,9 +1012,20 @@ void FSkeletalMeshLODRenderData::SerializeCooked(FArchive& Ar, bool bHasVertexCo
     if (Game != EGame::GAME_Splitgate)
         Ar << bIsLODOptional;
     Ar << bStreamedDataInlined << RequiredBones;
+    if (Game == EGame::GAME_GearsofWarEDay)
+        SkipArray(Ar, 2);
+    if (Game == EGame::GAME_NeedForSpeedMobile)
+        Ar.SkipBytes(4);
     if (StripFlags.IsAudioVisualDataStripped() || bIsLODOptional)
         return;
-    Ar << RenderSections << ActiveBoneIndices;
+    Ar << RenderSections;
+    if (Game == EGame::GAME_DeadIsland2)
+        RenderSections.RemoveAll([](const FSkelMeshRenderSection& Section) { return Section.bDisabled; });
+    if (Game == EGame::GAME_LordOfMysteries) {
+        Ar.SkipBytes(4);
+        SkipArray(Ar, 1);
+    }
+    Ar << ActiveBoneIndices;
     if (Game == EGame::GAME_KenaBridgeofSpirits)
         SkipArray(Ar, 1);
     if (Game == EGame::GAME_FragPunk)
@@ -888,8 +1042,13 @@ void FSkeletalMeshLODRenderData::SerializeCooked(FArchive& Ar, bool bHasVertexCo
     }
     FByteBulkData BulkData;
     BulkData.Serialize(Ar);
-    if (Ar.IsError() || BulkData.GetElementCount() == 0)
+    if (Ar.IsError())
         return;
+    if (BulkData.GetElementCount() == 0) {
+        if (Game == EGame::GAME_GangstarMirageCity)
+            SerializeGangstarAvailabilityInfo(Ar, StripFlags.IsClassDataStripped(CDSF_AdjacencyData));
+        return;
+    }
     Result<std::vector<std::byte>> Bytes = BulkData.Read();
     if (!Bytes) {
         Ar.SetError(ErrorCode::InvalidData, "FSkeletalMeshLODRenderData.BulkData");
@@ -1014,8 +1173,10 @@ void FSkeletalMeshRenderData::Serialize(FArchive& Ar, bool bHasVertexColors, uin
         for (int32 i = 0; i < FallbackLODCount && !Ar.IsError(); i++)
             LODRenderData[LODRenderData.AddDefaulted()].Serialize(Ar, bHasVertexColors, NumVertexColorChannels);
     }
-    //! UE 5.5 adds Nanite resources to skeletal meshes.
-    if (Ar.GetGame() >= EGame::GAME_UE5_5)
+    if (Ar.GetGame() == EGame::GAME_DeadzoneRogue2)
+        Ar.SkipBytes(4);
+    //! UE 5.5 adds Nanite resources to skeletal meshes; Silver Palace has them on UE 5.4.
+    if (Ar.GetGame() >= EGame::GAME_UE5_5 || Ar.GetGame() == EGame::GAME_SilverPalace)
         FNaniteResources().Serialize(Ar);
     if (Ar.GetGame() == EGame::GAME_DeadzoneRogue)
         Ar.SkipBytes(4);

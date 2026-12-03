@@ -14,6 +14,9 @@ namespace ue5parse::runtime {
 
 class UTexture2D;
 
+UENUM()
+enum class ELandscapeTextureStorageFormat : uint8 { HeightsWithEdgeNormals, HeightsAndNormals };
+
 USTRUCT()
 struct FLandscapeTexture2DMipMap {
     GENERATED_BODY()
@@ -23,10 +26,12 @@ struct FLandscapeTexture2DMipMap {
     int32 SizeY = 0;
     UPROPERTY()
     bool bCompressed = false;
+    UPROPERTY()
+    ELandscapeTextureStorageFormat StorageFormat = ELandscapeTextureStorageFormat::HeightsWithEdgeNormals;
 
     FByteBulkData BulkData;
 
-    void Serialize(FArchive& Ar);
+    void Serialize(FArchive& Ar, bool bHasStorageFormat);
 };
 
 UCLASS()
@@ -60,6 +65,7 @@ public:
     Result<void> DecompressMip(std::span<const std::byte> Source, std::span<std::byte> Dest, int32 MipIndex, EGame Game) const;
 
 private:
+    bool TrySerializeMips(FArchive& Ar, bool bHasStorageFormat);
     Result<void> DecompressMipOriginalUnoptimized(const uint8* SourceData, int64 SourceDataBytes, uint8* DestData, int32 MipIndex) const;
 };
 

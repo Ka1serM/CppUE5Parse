@@ -62,7 +62,7 @@ void FWorldTileInfo::StreamArchive(FArchive& Ar) {
         Ar.SkipBytes(12);
         SkipString(Ar);
     }
-    if (Game == EGame::GAME_PlayerUnknownsBattlegrounds || Game == EGame::GAME_Lego2KDrive)
+    if (Game == EGame::GAME_PlayerUnknownsBattlegrounds || Game == EGame::GAME_Lego2KDrive || Game == EGame::GAME_GhostwireTokyo)
         return;
     //! CUE4Parse reads eight more bytes in the cooked tiles before UE 5.0.
     if (Ar.UEVer() < EUnrealEngineObjectUE5Version::LARGE_WORLD_COORDINATES)

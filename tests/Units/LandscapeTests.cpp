@@ -169,3 +169,47 @@ TEST(landscapeMipRejectsWrongSourceSize) {
             CHECK(!factory.DecompressMip(mip.source, pixels, 0, game).has_value());
         });
 }
+
+TEST(landscapeMipDecodesStoredNormals) {
+    constexpr int width = 7;
+    constexpr int sourceWidth = 6;
+    const auto heightAt = [](int x, int y) { return static_cast<std::uint16_t>(30000 + x * 300 + y * 7); };
+    const auto normalAt = [](int x, int y) { return std::pair<std::uint8_t, std::uint8_t>(static_cast<std::uint8_t>(x * 40 + 3), static_cast<std::uint8_t>(y * 50 + 9)); };
+    Mip mip{width, width, {}};
+    std::vector<std::byte> normals;
+    std::uint16_t lastHeight = 32768;
+    std::pair<std::uint8_t, std::uint8_t> lastNormal{128, 128};
+    for (int y = 0; y < sourceWidth; y++)
+        for (int x = 0; x < sourceWidth; x++) {
+            const std::uint16_t delta = static_cast<std::uint16_t>(heightAt(x, y) - lastHeight);
+            lastHeight = heightAt(x, y);
+            mip.source.push_back(static_cast<std::byte>(delta >> 8));
+            mip.source.push_back(static_cast<std::byte>(delta & 0xff));
+            const auto normal = normalAt(x, y);
+            normals.push_back(static_cast<std::byte>(normal.first - lastNormal.first));
+            normals.push_back(static_cast<std::byte>(normal.second - lastNormal.second));
+            lastNormal = normal;
+        }
+    mip.source.insert(mip.source.end(), normals.begin(), normals.end());
+    withFactory(EGame::GAME_UE6_0, [&](rt::ULandscapeTextureStorageProviderFactory& factory) {
+        addMip(factory, mip);
+        factory.Mips.Last().StorageFormat = rt::ELandscapeTextureStorageFormat::HeightsAndNormals;
+        factory.BoundaryOffset = 4;
+        factory.BoundaryCountX = 1;
+        factory.BoundaryCountY = 1;
+        std::vector<std::byte> pixels(static_cast<std::size_t>(width * width * 4));
+        CHECK(factory.DecompressMip(mip.source, pixels, 0, EGame::GAME_UE6_0).has_value());
+        const auto source = [](int xy) { return xy < 4 ? xy : xy - 1; };
+        for (int y = 0; y < width; y++)
+            for (int x = 0; x < width; x++) {
+                const std::uint16_t height = heightAt(source(x), source(y));
+                const auto normal = normalAt(source(x), source(y));
+                CHECK(at(pixels, width, x, y, 2) == (height >> 8));
+                CHECK(at(pixels, width, x, y, 1) == (height & 0xff));
+                CHECK(at(pixels, width, x, y, 0) == normal.first);
+                CHECK(at(pixels, width, x, y, 3) == normal.second);
+            }
+        mip.source.pop_back();
+        CHECK(!factory.DecompressMip(mip.source, pixels, 0, EGame::GAME_UE6_0).has_value());
+    });
+}

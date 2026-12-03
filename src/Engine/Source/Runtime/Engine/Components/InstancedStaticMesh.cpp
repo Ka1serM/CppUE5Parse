@@ -22,10 +22,15 @@ int32 GetMatrixSize(const FArchive& Ar) {
 //! Some games store more data than the transform in each instance.
 int32 GetInstanceTrailingSize(const FArchive& Ar) {
     switch (Ar.GetGame()) {
+    case EGame::GAME_DeadIsland2:
+        return 1;
     case EGame::GAME_AWayOut:
     case EGame::GAME_PlayerUnknownsBattlegrounds:
     case EGame::GAME_SeaOfThieves:
     case EGame::GAME_AceCombat7:
+    case EGame::GAME_Overhit:
+    case EGame::GAME_eFootball:
+    case EGame::GAME_TheVanishingofEthanCarter:
     case EGame::GAME_DaysGone:
     case EGame::GAME_InfinityNikki:
     case EGame::GAME_NarutotoBorutoShinobiStriker:
@@ -116,6 +121,9 @@ void SerializePerInstanceData(FArchive& Ar, TArray<FInstancedStaticMeshInstanceD
         SerializeInstanceData(Ar, Instances, ElementSize == 100 ? 20 : 0);
         return;
     }
+    case EGame::GAME_DeadIsland2:
+        SerializeInstances(Ar, Instances, Ar.ReadCount(GetMatrixSize(Ar) + GetInstanceTrailingSize(Ar)), 0);
+        return;
     default:
         SerializeInstanceData(Ar, Instances);
     }
@@ -180,6 +188,20 @@ void SkipPrecomputedSpatialHashData(FArchive& Ar) {
     SkipBulkSerializedArray(Ar);
 }
 
+void SkipLordOfMysteriesRenderData(FArchive& Ar) {
+    SkipBulkSerializedArray(Ar);
+    SkipInstanceBufferRenderData(Ar);
+    Ar.SkipBytes(4);
+    bool bHasExtraData = false;
+    Ar << bHasExtraData;
+    if (!bHasExtraData)
+        return;
+    SkipBulkSerializedArray(Ar);
+    Ar.SkipBytes(4);
+    Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(4)) * 4);
+    Ar.SkipBytes(4);
+}
+
 void SkipCookedRenderData(FArchive& Ar) {
     if (Ar.GetGame() >= EGame::GAME_UE5_4) {
         SkipPrecomputedSpatialHashData(Ar);
@@ -187,6 +209,10 @@ void SkipCookedRenderData(FArchive& Ar) {
     }
     if (Ar.GetGame() == EGame::GAME_AssaultFireFuture)
         SkipBulkSerializedArray(Ar);
+    if (Ar.GetGame() == EGame::GAME_NeedForSpeedMobile) {
+        SkipBulkSerializedArray(Ar);
+        SkipBulkSerializedArray(Ar);
+    }
     SkipInstanceBufferRenderData(Ar);
     if (Ar.GetGame() == EGame::GAME_Lego2KDrive)
         SkipBulkSerializedArray(Ar);
@@ -231,6 +257,11 @@ void UInstancedStaticMeshComponent::Serialize(FArchive& Ar) {
         SkipMotoGP24InstanceData(Ar);
     if (Ar.GetGame() == EGame::GAME_SuicideSquad)
         SkipBulkSerializedArray(Ar);
+    //! Lord of Mysteries always writes its own render data, also for components that are not cooked.
+    if (Ar.GetGame() == EGame::GAME_LordOfMysteries) {
+        SkipLordOfMysteriesRenderData(Ar);
+        return;
+    }
     if (bCooked)
         SkipCookedRenderData(Ar);
     if (Ar.GetGame() == EGame::GAME_Valorant)

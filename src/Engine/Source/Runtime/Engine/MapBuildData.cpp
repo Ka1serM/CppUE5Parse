@@ -1,21 +1,38 @@
 #include "Engine/Source/Runtime/Core/UObject/DevObjectVersion.h"
 #include "Engine/Source/Runtime/Engine/Engine/MapBuildDataRegistry.h"
 #include "Engine/Source/Runtime/Engine/EngineUtils.h"
+#include "Engine/Source/Runtime/Engine/StaticMeshResources.h"
 
 namespace ue5parse::runtime {
 
 FArchive& operator<<(FArchive& Ar, FMeshMapBuildData& MeshMapBuildData) {
     const EGame Game = Ar.GetGame();
     Ar << MeshMapBuildData.LightMap;
-    //! Arena Breakout: Infinite appends a transfer light map to the light map.
-    if (Game == EGame::GAME_ArenaBreakoutInfinite)
+    //! Arena Breakout appends a transfer light map to the light map.
+    if (Game == EGame::GAME_ArenaBreakoutInfinite || Game == EGame::GAME_ArenaBreakoutMobile)
         Ar.SkipBytes(Ar.Read<int32>() == 2 ? 156 : 4);
+    if (Game == EGame::GAME_NeedForSpeedMobile)
+        Ar.SkipBytes(92);
     const bool bDarkPicturesOrQuarry =
         Game == EGame::GAME_DarkPicturesAnthologyManofMedan || Game == EGame::GAME_DarkPicturesAnthologyLittleHope || Game == EGame::GAME_TheQuarry;
     if (bDarkPicturesOrQuarry && MeshMapBuildData.LightMap != nullptr)
         Ar.SkipBytes(4);
-    Ar << MeshMapBuildData.ShadowMap << MeshMapBuildData.IrrelevantLights;
-    BulkSerialize(Ar, MeshMapBuildData.PerInstanceLightmapData);
+    Ar << MeshMapBuildData.ShadowMap;
+    if (Game == EGame::GAME_LordOfMysteries) {
+        Ar.SkipBytes(12);
+        Ar << MeshMapBuildData.IrrelevantLights;
+        SkipBulkSerializedArray(Ar);
+        SkipBulkSerializedArray(Ar);
+        return Ar;
+    }
+    Ar << MeshMapBuildData.IrrelevantLights;
+    if (Game != EGame::GAME_NeedForSpeedMobile) {
+        BulkSerialize(Ar, MeshMapBuildData.PerInstanceLightmapData);
+        return Ar;
+    }
+    for (int32 i = 0; i < 3; i++)
+        SkipBulkSerializedArray(Ar);
+    SerializeRaw(Ar, MeshMapBuildData.PerInstanceLightmapData, Ar.ReadCount(sizeof(FPerInstanceLightmapData)));
     return Ar;
 }
 
@@ -39,8 +56,13 @@ FArchive& operator<<(FArchive& Ar, FReflectionCaptureMapBuildData& ReflectionCap
         Ar.CustomVerAtLeast(FUE5ReleaseStreamObjectVersion::GUID, FUE5ReleaseStreamObjectVersion::ExcludeBrightnessFromEncodedHDRCubemap, EGame::GAME_UE5_0);
     if (bStoresBrightness && !bExcludesBrightness)
         Ar << ReflectionCaptureMapBuildData.Brightness;
+    const EGame Game = Ar.GetGame();
+    if (Game == EGame::GAME_MortalKombat1) {
+        Ar.SkipBytes(60);
+        return Ar << ReflectionCaptureMapBuildData.EncodedCaptureData;
+    }
     Ar << ReflectionCaptureMapBuildData.FullHDRCapturedData;
-    if (Ar.GetGame() == EGame::GAME_FinalFantasy7Rebirth || Ar.GetGame() == EGame::GAME_ArenaBreakoutInfinite)
+    if (Game == EGame::GAME_FinalFantasy7Rebirth || Game == EGame::GAME_ArenaBreakoutInfinite || Game == EGame::GAME_ArenaBreakoutMobile)
         Ar.SkipBytes(4);
     //! Hogwarts Legacy appends two arrays of byte arrays.
     if (Ar.GetGame() == EGame::GAME_HogwartsLegacy) {
@@ -55,9 +77,11 @@ FArchive& operator<<(FArchive& Ar, FReflectionCaptureMapBuildData& ReflectionCap
         Ar << ReflectionCaptureMapBuildData.EncodedCaptureData;
     else
         Ar << ReflectionCaptureMapBuildData.EncodedHDRCapturedData;
-    //! Valorant appends a byte array to the reflection capture data.
-    if (Ar.GetGame() == EGame::GAME_Valorant)
+    //! Valorant and Tamas: Shadowveil append a byte array to the reflection capture data.
+    if (Game == EGame::GAME_Valorant || Game == EGame::GAME_TamasShadowveil)
         Ar.SkipBytes(static_cast<int64>(Ar.ReadCount()));
+    if (Game == EGame::GAME_LordOfMysteries)
+        Ar.SkipBytes(4);
     if (Ar.GetGame() != EGame::GAME_BlackMythWukong)
         return Ar;
     //! Black Myth: Wukong appends a byte array and four bytes to the reflection capture data.
@@ -73,7 +97,7 @@ void UMapBuildDataRegistry::Serialize(FArchive& Ar) {
     const EGame Game = Ar.GetGame();
     //! These games save their own map build data format.
     if (Game == EGame::GAME_Farlight84 || Game == EGame::GAME_OutlastTrials || Game == EGame::GAME_DuetNightAbyss || Game == EGame::GAME_CrystalOfAtlan
-        || Game == EGame::GAME_HonorofKingsWorld)
+        || Game == EGame::GAME_HonorofKingsWorld || Game == EGame::GAME_NeedForSpeedMobile)
         return;
     if (StripFlags.IsAudioVisualDataStripped())
         return;
@@ -85,9 +109,11 @@ void UMapBuildDataRegistry::Serialize(FArchive& Ar) {
                             EGame::GAME_UE4_19)) {
         if (Game == EGame::GAME_TheFirstDescendant)
             return;
+        if (Game == EGame::GAME_SilverPalace)
+            Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(17)) * 17);
         Ar << ReflectionCaptureBuildData;
     }
-    if (Game == EGame::GAME_ArenaBreakoutInfinite)
+    if (Game == EGame::GAME_ArenaBreakoutInfinite || Game == EGame::GAME_ArenaBreakoutMobile || Game == EGame::GAME_TamasShadowveil)
         return;
     if (Game == EGame::GAME_TheDivisionResurgence)
         Ar.SkipBytes(12);

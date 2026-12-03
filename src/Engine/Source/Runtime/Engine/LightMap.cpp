@@ -1,6 +1,7 @@
 #include "Engine/Source/Runtime/Engine/LightMap.h"
 
 #include "Engine/Source/Runtime/Core/UObject/DevObjectVersion.h"
+#include "Engine/Source/Runtime/CoreUObject/Serialization/BulkData.h"
 
 namespace ue5parse::runtime {
 
@@ -10,16 +11,25 @@ void FLightMap2D::Serialize(FArchive& Ar) {
         Ar.SetError(ErrorCode::UnsupportedVersion, "FLightMap2D.COMBINED_LIGHTMAP_TEXTURES");
         return;
     }
+    const EGame Game = Ar.GetGame();
+    if (Game == EGame::GAME_ArenaBreakoutMobile || Game == EGame::GAME_ValorantSource || Game == EGame::GAME_TheVanishingofEthanCarter)
+        Ar.SkipBytes(4);
     Ar << Textures[0] << Textures[1];
     if (Ar.UEVer() >= EUnrealEngineObjectUE4Version::SKY_LIGHT_COMPONENT) {
         Ar << SkyOcclusionTexture;
         if (Ar.UEVer() >= EUnrealEngineObjectUE4Version::AO_MATERIAL_MASK)
             Ar << AOMaterialMaskTexture;
     }
-    if (Ar.GetGame() == EGame::GAME_RocoKingdomWorld)
+    if (Game == EGame::GAME_RocoKingdomWorld)
         Ar.SkipBytes(72);
+    else if (Game == EGame::GAME_LordOfMysteries)
+        Ar.SkipBytes(12);
+    else if (Game == EGame::GAME_ValorantSource)
+        Ar.SkipBytes(4);
     for (int32 CoefficientIndex = 0; CoefficientIndex < NUM_STORED_LIGHTMAP_COEF; CoefficientIndex++)
         Ar << ScaleVectors[CoefficientIndex] << AddVectors[CoefficientIndex];
+    if (Game == EGame::GAME_TamasShadowveil)
+        Ar.SkipBytes(4);
     Ar << CoordinateScale << CoordinateBias;
     if (Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::LightmapHasShadowmapData, EGame::GAME_UE4_23)) {
         for (bool& bValid : bShadowChannelValid)
@@ -27,9 +37,9 @@ void FLightMap2D::Serialize(FArchive& Ar) {
         Ar << InvUniformPenumbraSize;
     }
     SerializeVirtualTextures(Ar);
-    if (Ar.GetGame() == EGame::GAME_RacingMaster)
+    if (Game == EGame::GAME_RacingMaster)
         Ar.SkipBytes(20);
-    if (Ar.GetGame() == EGame::GAME_MetroAwakening)
+    if (Game == EGame::GAME_MetroAwakening || Game == EGame::GAME_TheVanishingofEthanCarter)
         Ar.SkipBytes(4);
 }
 
@@ -41,15 +51,35 @@ void FLightMap2D::SerializeVirtualTextures(FArchive& Ar) {
         Ar << VirtualTextures[1];
 }
 
+namespace {
+
+//! A legacy 1D light map keeps its owner, two sample arrays and five scale vectors.
+void SkipLegacyLightMap1D(FArchive& Ar) {
+    TArray<FGuid> LightGuids;
+    Ar << LightGuids;
+    Ar.SkipBytes(4);
+    FByteBulkData DirectionalSamples;
+    DirectionalSamples.Serialize(Ar);
+    Ar.SkipBytes(5 * 12);
+    FByteBulkData SimpleSamples;
+    SimpleSamples.Serialize(Ar);
+}
+
+}
+
 FArchive& operator<<(FArchive& Ar, FLightMapRef& LightMap) {
     uint32 LightMapType = FLightMap::LMT_None;
     Ar << LightMapType;
     LightMap.reset();
     if (LightMapType == FLightMap::LMT_None)
         return Ar;
-    //! Arena Breakout: Infinite saves 24 bytes for a light map of type 3.
-    if (Ar.GetGame() == EGame::GAME_ArenaBreakoutInfinite && LightMapType == 3) {
+    //! Arena Breakout saves 24 bytes for a light map of type 3.
+    if ((Ar.GetGame() == EGame::GAME_ArenaBreakoutInfinite || Ar.GetGame() == EGame::GAME_ArenaBreakoutMobile) && LightMapType == 3) {
         Ar.SkipBytes(24);
+        return Ar;
+    }
+    if (LightMapType == FLightMap::LMT_1D) {
+        SkipLegacyLightMap1D(Ar);
         return Ar;
     }
     if (LightMapType != FLightMap::LMT_2D) {

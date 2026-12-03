@@ -27,7 +27,7 @@ struct FStaticMeshSection {
     bool bForceOpaque = false;
     bool bVisibleInRayTracing = true;
     bool bAffectDistanceFieldLighting = true;
-    //! Game data that Blue Protocol, Infinity Nikki and Honor of Kings: World keep per section.
+    //! Game data that Blue Protocol, Infinity Nikki, Need for Speed Mobile and Honor of Kings: World keep per section.
     std::optional<int32> CustomData;
 
     friend FArchive& operator<<(FArchive& Ar, FStaticMeshSection& Section);
@@ -44,11 +44,13 @@ struct FStaticMeshLODResources {
     FRawStaticIndexBuffer IndexBuffer;
 
     void Serialize(FArchive& Ar);
+    bool SerializeDeadIsland2(FArchive& Ar);
     int32 GetNumVertices() const { return static_cast<int32>(VertexBuffers.PositionVertexBuffer.GetNumVertices()); }
     int32 GetNumTexCoords() const { return static_cast<int32>(VertexBuffers.StaticMeshVertexBuffer.GetNumTexCoords()); }
 
 private:
     void SerializeBuffers(FArchive& Ar);
+    void SerializeStreamedBuffers(FArchive& Ar);
     void SerializeFinalFantasy7RebirthIndices(FArchive& Ar);
     void SerializeLegacyBuffers(FArchive& Ar, const FStripDataFlags& StripFlags);
 };
@@ -78,6 +80,8 @@ private:
     void SerializeDistanceFields(FArchive& Ar);
     void SerializeStreamableLODs(FArchive& Ar);
     void SerializeUndawnLODs(FArchive& Ar);
+    void SerializeDeltaForce(FArchive& Ar);
+    void SerializeDeadIsland2(FArchive& Ar);
 };
 
 void SkipWeightedRandomSampler(FArchive& Ar);

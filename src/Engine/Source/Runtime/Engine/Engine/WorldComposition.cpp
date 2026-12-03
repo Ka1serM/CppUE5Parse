@@ -10,6 +10,11 @@ void UWorldComposition::Serialize(FArchive& Ar) {
     Super::Serialize(Ar);
     if (Ar.IsError() || Ar.GetRemaining() <= 0)
         return;
+    //! Ghostwire Tokyo writes only the tiles.
+    if (Ar.GetGame() == EGame::GAME_GhostwireTokyo) {
+        Ar << Tiles;
+        return;
+    }
     Ar << WorldRoot;
     Ar << Tiles;
     TArray<UObject*> Streaming;

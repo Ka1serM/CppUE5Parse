@@ -56,6 +56,8 @@ public:
     ELastAuthority LastAuthority = ELastAuthority::Unset;
 
     explicit USplineComponent(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer) {}
+
+    void Serialize(FArchive& Ar) override;
 };
 
 }

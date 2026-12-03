@@ -95,10 +95,56 @@ void DecodeEdgeNormals(const uint8* Src, uint8* DestData, int32 Width, int32 Hei
         DecodeNormal(0, Y);
 }
 
+//! Heights and normals are two planes, both delta encoded in the same scan order without the duplicate rows and columns.
+void DecodeHeightsAndNormals(const uint8* SourceData, uint8* DestData, int32 DestWidth, int32 DestHeight, int32 SrcWidth, int64 NumSrcPixels,
+                             int32 MipBoundaryOffset) {
+    const bool bHasDuplicateData = MipBoundaryOffset > 0;
+    uint16 CC = 32768;
+    uint8 NormalX = 128;
+    uint8 NormalY = 128;
+    int32 DuplicateRowsSkipped = 0;
+    for (int32 Y = 0; Y < DestHeight; Y++) {
+        if (bHasDuplicateData && IsDuplicateCoord(Y, MipBoundaryOffset)) {
+            DuplicateRowsSkipped++;
+            continue;
+        }
+        const int64 SrcLineOffset = static_cast<int64>(Y - DuplicateRowsSkipped) * SrcWidth;
+        const uint8* HeightSrc = &SourceData[SrcLineOffset * 2];
+        const uint8* NormalSrc = &SourceData[(NumSrcPixels + SrcLineOffset) * 2];
+        FColor* Dst = reinterpret_cast<FColor*>(&DestData[static_cast<int64>(Y) * DestWidth * 4]);
+        for (int32 X = 0; X < DestWidth; X++, Dst++) {
+            if (bHasDuplicateData && IsDuplicateCoord(X, MipBoundaryOffset))
+                continue;
+            CC += static_cast<uint16>(HeightSrc[0] * 256 + HeightSrc[1]);
+            NormalX += NormalSrc[0];
+            NormalY += NormalSrc[1];
+            *Dst = FColor(CC >> 8, CC & 0xff, NormalX, NormalY);
+            HeightSrc += 2;
+            NormalSrc += 2;
+        }
+    }
 }
 
-void FLandscapeTexture2DMipMap::Serialize(FArchive& Ar) {
+void RegenerateDuplicateRowsAndColumns(uint8* DestData, int32 DestWidth, int32 DestHeight, int32 MipBoundaryOffset) {
+    FColor* Pixels = reinterpret_cast<FColor*>(DestData);
+    for (int32 Y = MipBoundaryOffset; Y < DestHeight; Y += MipBoundaryOffset) {
+        FColor* Dst = &Pixels[static_cast<int64>(Y) * DestWidth];
+        for (int32 X = 0; X < DestWidth; X++, Dst++)
+            *Dst = Dst[-DestWidth];
+    }
+    for (int32 X = MipBoundaryOffset; X < DestWidth; X += MipBoundaryOffset) {
+        FColor* Dst = &Pixels[X];
+        for (int32 Y = 0; Y < DestHeight; Y++, Dst += DestWidth)
+            *Dst = Dst[-1];
+    }
+}
+
+}
+
+void FLandscapeTexture2DMipMap::Serialize(FArchive& Ar, bool bHasStorageFormat) {
     Ar << SizeX << SizeY << bCompressed;
+    if (bHasStorageFormat)
+        Ar.Serialize(&StorageFormat, sizeof(StorageFormat));
     BulkData.Serialize(Ar);
 }
 
@@ -109,15 +155,33 @@ void ULandscapeTextureMipEdgeOverrideFactory::Serialize(FArchive& Ar) {
     Ar << Texture;
 }
 
+bool ULandscapeTextureStorageProviderFactory::TrySerializeMips(FArchive& Ar, bool bHasStorageFormat) {
+    constexpr int32 MinMipSize = 16;
+    const int64 Start = Ar.Tell();
+    const int32 NumMips = Ar.ReadCount(MinMipSize);
+    Mips.SetNum(NumMips);
+    for (int32 Index = 0; Index < NumMips && !Ar.IsError() && Ar.Tell() < Ar.TotalSize(); Index++)
+        Mips[Index].Serialize(Ar, bHasStorageFormat);
+    if (!Ar.IsError() && Ar.Tell() + static_cast<int64>(sizeof(FPackageIndex)) == Ar.TotalSize())
+        return true;
+    Ar.ClearError();
+    Ar.Seek(Start);
+    return false;
+}
+
 void ULandscapeTextureStorageProviderFactory::Serialize(FArchive& Ar) {
     Super::Serialize(Ar);
     if (Ar.IsError())
         return;
     Ar << NumNonOptionalMips << NumNonStreamingMips << LandscapeGridScale;
-    const int32 NumMips = Ar.ReadCount(1);
-    Mips.SetNum(NumMips);
-    for (int32 Index = 0; Index < NumMips && !Ar.IsError(); Index++)
-        Mips[Index].Serialize(Ar);
+    //! UE 6.0 added a storage format byte to every mip without a version, so the layout that ends at the texture reference is the one written.
+    const bool bMaybeStorageFormat = Ar.GetGame() >= EGame::GAME_UE6_0;
+    if (!bMaybeStorageFormat || (!TrySerializeMips(Ar, true) && !TrySerializeMips(Ar, false))) {
+        const int32 NumMips = Ar.ReadCount(1);
+        Mips.SetNum(NumMips);
+        for (int32 Index = 0; Index < NumMips && !Ar.IsError(); Index++)
+            Mips[Index].Serialize(Ar, bMaybeStorageFormat);
+    }
     Ar << Texture;
 }
 
@@ -171,6 +235,14 @@ Result<void> ULandscapeTextureStorageProviderFactory::DecompressMip(std::span<co
     if (SrcWidth < 0 || SrcHeight < 0)
         return fail(ErrorCode::InvalidData, "ULandscapeTextureStorageProviderFactory.DecompressMip.BoundaryCount");
     const int64 NumSrcPixels = static_cast<int64>(SrcWidth) * SrcHeight;
+    if (Mip.StorageFormat == ELandscapeTextureStorageFormat::HeightsAndNormals) {
+        if (SourceDataBytes != NumSrcPixels * 4)
+            return fail(ErrorCode::InvalidData, "ULandscapeTextureStorageProviderFactory.DecompressMip.SourceDataBytes");
+        DecodeHeightsAndNormals(SourceData, DestData, DestWidth, DestHeight, SrcWidth, NumSrcPixels, bHasDuplicateData ? MipBoundaryOffset : 0);
+        if (bHasDuplicateData)
+            RegenerateDuplicateRowsAndColumns(DestData, DestWidth, DestHeight, MipBoundaryOffset);
+        return {};
+    }
     if (SourceDataBytes != (NumSrcPixels + (static_cast<int64>(DestWidth) + DestHeight) * 2 - 4) * 2)
         return fail(ErrorCode::InvalidData, "ULandscapeTextureStorageProviderFactory.DecompressMip.SourceDataBytes");
 
@@ -241,19 +313,8 @@ Result<void> ULandscapeTextureStorageProviderFactory::DecompressMip(std::span<co
     }
 
     DecodeEdgeNormals(&SourceData[NumSrcPixels * 2], DestData, DestWidth, DestHeight);
-    if (!bHasDuplicateData)
-        return {};
-    FColor* Pixels = reinterpret_cast<FColor*>(DestData);
-    for (int32 Y = MipBoundaryOffset; Y < DestHeight; Y += MipBoundaryOffset) {
-        FColor* Dst = &Pixels[static_cast<int64>(Y) * DestWidth];
-        for (int32 X = 0; X < DestWidth; X++, Dst++)
-            *Dst = Dst[-DestWidth];
-    }
-    for (int32 X = MipBoundaryOffset; X < DestWidth; X += MipBoundaryOffset) {
-        FColor* Dst = &Pixels[X];
-        for (int32 Y = 0; Y < DestHeight; Y++, Dst += DestWidth)
-            *Dst = Dst[-1];
-    }
+    if (bHasDuplicateData)
+        RegenerateDuplicateRowsAndColumns(DestData, DestWidth, DestHeight, MipBoundaryOffset);
     return {};
 }
 

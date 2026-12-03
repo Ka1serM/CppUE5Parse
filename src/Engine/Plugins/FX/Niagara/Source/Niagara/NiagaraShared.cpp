@@ -48,7 +48,7 @@ void Unfreeze(FMemoryImageReader& Reader, FNiagaraShaderMapId& Value) {
     const bool bHasVariablesAndDependencies = Game >= EGame::GAME_UE4_27 || Game == EGame::GAME_HonorofKingsWorld;
     Value.CompilerVersionID = Reader.Read<FGuid>();
     Value.FeatureLevel = Reader.Read<ERHIFeatureLevel::Type>();
-    if (Game < EGame::GAME_UE5_6)
+    if (Game < EGame::GAME_UE5_6 && Game != EGame::GAME_SilverPalace)
         Value.BaseScriptID_DEPRECATED = Reader.Read<FGuid>();
     auto ReadString = [](FMemoryImageReader& Element, FString& String) { String = Element.ReadMemoryImageString(); };
     Reader.ReadArray(Value.AdditionalDefines, 8u, ReadString);

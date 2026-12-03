@@ -125,6 +125,97 @@ TEST(worldofJadeDynastyMaskedPositionCount) {
     CHECK(buffer.GetVertexData()[0].Z == 3.0f);
 }
 
+TEST(gangstarPagedPositionsUseBounds) {
+    Writer data;
+    data.put<std::uint32_t>(8);
+    data.put<std::uint32_t>(1);
+    data.put<std::uint8_t>(0);
+    data.put<std::uint8_t>(1);
+    for (int i = 0; i < 3; i++)
+        data.put(0.0f);
+    for (int i = 0; i < 3; i++)
+        data.put<std::int32_t>(2);
+    for (int i = 0; i < 3; i++)
+        data.put<std::int32_t>(0);
+    data.put<std::int32_t>(8);
+    data.put<std::int32_t>(1);
+    data.put<std::uint16_t>(4);
+    data.put<std::uint16_t>(8);
+    data.put<std::uint16_t>(12);
+    data.put<std::uint16_t>(1);
+    FMemoryReaderView reader(data.bytes);
+    reader.SetGame(EGame::GAME_GangstarMirageCity);
+    FPositionVertexBuffer buffer;
+    buffer.Serialize(reader);
+    REQUIRE(!reader.IsError());
+    REQUIRE(buffer.GetVertexData().Num() == 1);
+    ue5parse::runtime::FBoxSphereBounds bounds;
+    bounds.Origin = ue5parse::runtime::FVector(0, 0, 0);
+    bounds.BoxExtent = ue5parse::runtime::FVector(24576, 10, 10);
+    buffer.ApplyBounds(bounds);
+    CHECK(buffer.GetVertexData()[0].X == 16385.0f);
+    CHECK(buffer.GetVertexData()[0].Y == 2.0f);
+    CHECK(buffer.GetVertexData()[0].Z == 3.0f);
+}
+
+TEST(monsterHunterOutlandersScaledPositions) {
+    Writer data;
+    data.put<std::uint32_t>(8);
+    data.put<std::uint32_t>(1);
+    data.put<std::uint32_t>(0);
+    data.put(1.0f);
+    data.put(2.0f);
+    data.put(3.0f);
+    for (int i = 0; i < 3; i++)
+        data.put(2.0f);
+    data.put<std::int32_t>(8);
+    data.put<std::int32_t>(1);
+    data.put<std::int16_t>(16384);
+    data.put<std::int16_t>(-16384);
+    data.put<std::int16_t>(0);
+    data.put<std::int16_t>(16384);
+    FMemoryReaderView reader(data.bytes);
+    reader.SetGame(EGame::GAME_MonsterHunterOutlanders);
+    FPositionVertexBuffer buffer;
+    buffer.Serialize(reader);
+    REQUIRE(!reader.IsError());
+    CHECK(reader.Tell() == static_cast<std::int64_t>(data.bytes.size()));
+    REQUIRE(buffer.GetVertexData().Num() == 1);
+    CHECK(buffer.GetVertexData()[0].X == 3.0f);
+    CHECK(buffer.GetVertexData()[0].Y == 0.0f);
+    CHECK(buffer.GetVertexData()[0].Z == 3.0f);
+}
+
+TEST(splitgate2ScaledHalfPositions) {
+    Writer data;
+    data.put<std::uint32_t>(8);
+    data.put<std::uint32_t>(1);
+    data.put<std::uint8_t>(0);
+    data.put<std::int32_t>(8);
+    data.put<std::int32_t>(1);
+    data.put<std::uint16_t>(0x3C00);
+    data.put<std::uint16_t>(0x4000);
+    data.put<std::uint16_t>(0x3800);
+    data.put<std::uint16_t>(0x4000);
+    FPositionVertexBuffer buffer = readPositions(data, EGame::GAME_Splitgate2);
+    REQUIRE(buffer.GetVertexData().Num() == 1);
+    CHECK(buffer.GetVertexData()[0].X == 2.0f);
+    CHECK(buffer.GetVertexData()[0].Y == 4.0f);
+    CHECK(buffer.GetVertexData()[0].Z == 1.0f);
+}
+
+TEST(gearsOfWarEDayEmptyPositionsHaveNoArray) {
+    Writer data;
+    data.put<std::uint32_t>(12);
+    data.put<std::uint32_t>(0);
+    FMemoryReaderView reader(data.bytes);
+    reader.SetGame(EGame::GAME_GearsofWarEDay);
+    FPositionVertexBuffer buffer;
+    buffer.Serialize(reader);
+    CHECK(!reader.IsError());
+    CHECK(buffer.GetVertexData().Num() == 0);
+}
+
 TEST(pubgIndexDeltas) {
     Writer data;
     data.put<std::int32_t>(0);

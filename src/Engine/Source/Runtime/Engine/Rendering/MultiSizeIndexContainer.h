@@ -14,6 +14,7 @@ public:
     int32 Num() const { return Indices.Num(); }
     uint32 Get(int32 Index) const { return Indices[Index]; }
     const TArray<uint32>& GetIndices() const { return Indices; }
+    TArray<uint32>& GetIndices() { return Indices; }
 
 private:
     uint8 DataTypeSize = 2;

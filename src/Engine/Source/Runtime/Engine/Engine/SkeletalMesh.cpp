@@ -41,6 +41,7 @@ void SkipMaterialGameData(FArchive& Ar) {
     case EGame::GAME_DaysGone:
     case EGame::GAME_WorldofJadeDynasty:
     case EGame::GAME_AssaultFireFuture:
+    case EGame::GAME_SleeplessWilds:
         Ar.SkipBytes(4);
         return;
     case EGame::GAME_Strinova:
@@ -48,6 +49,35 @@ void SkipMaterialGameData(FArchive& Ar) {
         return;
     default:
         return;
+    }
+}
+
+void SkipArray(FArchive& Ar, int32 ElementSize) {
+    Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(ElementSize)) * ElementSize);
+}
+
+void SkipGearsofWarRenderGameData(FArchive& Ar) {
+    SkipBulkSerializedArray(Ar);
+    SkipArray(Ar, 4);
+    const int32 Count = Ar.ReadCount(16);
+    for (int32 Index = 0; Index < Count && !Ar.IsError(); Index++) {
+        Ar.SkipBytes(8);
+        SkipArray(Ar, 4);
+        Ar.SkipBytes(4);
+    }
+    Ar.SkipBytes(32);
+}
+
+void SkipGearsofWarMeshGameData(FArchive& Ar) {
+    bool bHasData = false;
+    Ar << bHasData;
+    if (!bHasData)
+        return;
+    Ar.SkipBytes(16);
+    for (const int32 ElementSize : {3, 32}) {
+        const int32 Count = Ar.ReadCount(4);
+        for (int32 Index = 0; Index < Count && !Ar.IsError(); Index++)
+            SkipArray(Ar, ElementSize);
     }
 }
 
@@ -91,7 +121,12 @@ void USkeletalMesh::Serialize(FArchive& Ar) {
     if (Ar.IsError())
         return;
     FStripDataFlags StripFlags(Ar);
-    Ar << ImportedBounds << Materials << RefSkeleton;
+    Ar << ImportedBounds << Materials;
+    if (Ar.GetGame() == EGame::GAME_LordOfMysteries) {
+        TArray<FSkeletalMaterial> GameMaterials;
+        Ar << GameMaterials;
+    }
+    Ar << RefSkeleton;
     if (Ar.IsError())
         return;
     RefSkeleton.RebuildRefSkeleton(Skeleton, false);
@@ -105,6 +140,8 @@ void USkeletalMesh::Serialize(FArchive& Ar) {
         Ar << bCooked;
         bCooked = bCooked && !IsTemplate();
     }
+    if (Ar.GetGame() == EGame::GAME_GearsofWarEDay)
+        SkipGearsofWarRenderGameData(Ar);
     if (bCooked) {
         RenderData = std::make_unique<FSkeletalMeshRenderData>();
         if (Ar.GetGame() == EGame::GAME_GameForPeace)
@@ -113,6 +150,8 @@ void USkeletalMesh::Serialize(FArchive& Ar) {
             RenderData->Serialize(Ar, bHasVertexColors, GetLoadedBytePropertyValue(Ar, this, FName("NumVertexColorChannels")));
         if (Ar.IsError())
             return;
+        for (FSkeletalMeshLODRenderData& LOD : RenderData->LODRenderData)
+            LOD.StaticVertexBuffers.PositionVertexBuffer.ApplyBounds(ImportedBounds);
         if (Ar.GetGame() == EGame::GAME_RocoKingdomWorld)
             ScaleRocoKingdomWorldPositions();
     }
@@ -126,8 +165,15 @@ void USkeletalMesh::Serialize(FArchive& Ar) {
                 SkipDistanceField5(Ar);
         }
     }
+    if (Ar.GetGame() == EGame::GAME_GearsofWarEDay)
+        SkipGearsofWarMeshGameData(Ar);
+    if (Ar.GetGame() == EGame::GAME_MonsterHunterOutlanders)
+        Ar.SkipBytes(8);
     TArray<UObject*> DummyObjs;
-    Ar << DummyObjs;
+    if (Ar.GetGame() == EGame::GAME_Back4Blood)
+        Ar.SkipBytes(8);
+    else
+        Ar << DummyObjs;
     if (!Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::TextureStreamingMeshUVChannelData, EGame::GAME_UE4_14)) {
         TArray<float> CachedStreamingTextureFactors;
         Ar << CachedStreamingTextureFactors;

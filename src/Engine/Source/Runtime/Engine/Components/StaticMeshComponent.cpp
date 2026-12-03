@@ -19,7 +19,9 @@ FArchive& operator<<(FArchive& Ar, FStaticMeshComponentLODInfo& Info) {
         FShadowMapRef ShadowMap;
         Ar << LightMap << ShadowMap;
     } else if (!StripFlags.IsAudioVisualDataStripped()) {
-        Ar << Info.MapBuildDataId;
+        //! From UE 5.5 only cooked packages store the MapBuildDataId next to the OriginalMapBuildDataId.
+        if (Ar.GetGame() < EGame::GAME_UE5_5 || Ar.IsFilterEditorOnly())
+            Ar << Info.MapBuildDataId;
         if (Ar.GetGame() >= EGame::GAME_UE5_5)
             Ar << Info.OriginalMapBuildDataId;
     }

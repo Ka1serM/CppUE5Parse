@@ -35,7 +35,7 @@ void ULightComponent::Serialize(FArchive& Ar) {
     if (Ar.UEVer() >= EUnrealEngineObjectUE4Version::STATIC_SHADOW_DEPTH_MAPS
         && !Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::MapBuildDataSeparatePackage, EGame::GAME_UE4_14))
         SkipStaticShadowDepthMapData(Ar);
-    if (Ar.GetGame() == EGame::GAME_Valorant)
+    if (Ar.GetGame() == EGame::GAME_Valorant || Ar.GetGame() == EGame::GAME_LordOfMysteries)
         Ar.SkipBytes(24);
 }
 
