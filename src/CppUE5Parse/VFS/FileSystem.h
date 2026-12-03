@@ -14,13 +14,14 @@
 #include "CppUE5Parse/Core/Arena.h"
 #include "CppUE5Parse/Core/Result.h"
 #include "CppUE5Parse/Crypto/Decryptor.h"
+#include "CppUE5Parse/GameTypes/MarchOfGiants/MogArchive.h"
 #include "CppUE5Parse/IO/FileSource.h"
 #include "CppUE5Parse/VFS/IoStore.h"
 #include "CppUE5Parse/VFS/Pak.h"
 
 namespace ue5parse {
 
-enum class ArchiveKind : std::uint8_t { IoStore, Pak };
+enum class ArchiveKind : std::uint8_t { IoStore, Pak, Mog };
 
 struct ArchiveProblem {
     std::string_view name;
@@ -55,6 +56,7 @@ struct MountedArchive {
     std::int64_t priority = 0;
     std::unique_ptr<IoStoreContainer> ioStore;
     std::unique_ptr<PakFile> pak;
+    std::unique_ptr<MogArchive> mog;
     DirectoryTree tree;
 };
 

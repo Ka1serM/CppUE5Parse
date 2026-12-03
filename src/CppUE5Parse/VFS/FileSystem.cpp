@@ -1060,6 +1060,35 @@ Result<MountedArchive> mountPak(std::unique_ptr<FileSource>& source, MountInput&
 
 namespace {
 
+//! March of Giants keeps its files in .mog archives instead of paks.
+bool isMogName(std::string_view name) {
+    return endsWithIgnoreCase(name, ".mog");
+}
+
+Result<MountedArchive> mountMog(std::unique_ptr<FileSource>& source, MountInput& input) {
+    const Decompressor* zstd = input.codecs.find(FName("Zstd"));
+    if (zstd == nullptr)
+        return fail(ErrorCode::UnknownCompression, "readArchives.mogZstd");
+    MountedArchive archive;
+    archive.storage = std::make_unique<Arena>();
+    archive.name = archive.storage->copy(source->getName());
+    archive.kind = ArchiveKind::Mog;
+    archive.priority = getReadOrder(archive.name);
+    Result<std::unique_ptr<MogArchive>> opened = openMogArchive(std::move(source), *zstd, *archive.storage);
+    if (!opened)
+        return std::unexpected(opened.error());
+    archive.mog = std::move(*opened);
+    DirectoryBuilder builder(archive.tree, *archive.storage);
+    std::span<const MogFile> files = archive.mog->getFiles();
+    for (std::size_t i = 0; i < files.size(); i++) {
+        Result<void> added = addLegacyFile(builder, files[i].path, static_cast<std::uint32_t>(i));
+        if (!added)
+            return std::unexpected(added.error());
+    }
+    archive.tree.fileNames.shrink_to_fit();
+    return archive;
+}
+
 //! Replaces each source that has a .meta file next to it with one that decrypts it.
 template <class AddProblem>
 void decryptTheiaSources(std::vector<std::unique_ptr<FileSource>>& sources, const SourceIndex& index, EGame game, AddProblem& addProblem) {
@@ -1102,7 +1131,7 @@ Result<ArchiveSet> readArchives(std::vector<std::unique_ptr<FileSource>> sources
             continue;
         }
         index.add(name, i);
-        if (endsWithIgnoreCase(name, ".utoc") || isPakName(name, game))
+        if (endsWithIgnoreCase(name, ".utoc") || isPakName(name, game) || isMogName(name))
             roots.push_back(i);
     }
     if (hasTheiaEncryption(game)) {
@@ -1120,7 +1149,9 @@ Result<ArchiveSet> readArchives(std::vector<std::unique_ptr<FileSource>> sources
             results[i] = fail(ErrorCode::Cancelled, "readArchives");
             return;
         }
-        if (isPakName(rootFiles[i]->getName(), game))
+        if (isMogName(rootFiles[i]->getName()))
+            results[i] = mountMog(rootFiles[i], input);
+        else if (isPakName(rootFiles[i]->getName(), game))
             results[i] = mountPak(rootFiles[i], input);
         else
             results[i] = mountIoStore(*rootFiles[i], input);
@@ -1348,6 +1379,8 @@ std::string_view FileSystem::writePath(const FileEntry& file, std::span<char> bu
 
 std::uint64_t FileSystem::getFileSize(const FileEntry& file) const {
     const MountedArchive& archive = set.archives[file.archive];
+    if (archive.mog != nullptr)
+        return archive.mog->getFileSize(file.chunk);
     if (archive.pak != nullptr)
         return archive.pak->getFileSize(file.chunk, archive.tree.getFileName(file.name));
     return archive.ioStore->getChunkSize(file.chunk);
@@ -1355,6 +1388,8 @@ std::uint64_t FileSystem::getFileSize(const FileEntry& file) const {
 
 Result<void> FileSystem::readFile(const FileEntry& file, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop) const {
     const MountedArchive& archive = set.archives[file.archive];
+    if (archive.mog != nullptr)
+        return archive.mog->read(file.chunk, offset, output, stop);
     if (archive.pak != nullptr)
         return archive.pak->read(file.chunk, offset, output, stop, archive.tree.getFileName(file.name));
     return archive.ioStore->read(file.chunk, offset, output, stop);
