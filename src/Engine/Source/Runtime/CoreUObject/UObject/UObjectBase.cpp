@@ -1025,6 +1025,8 @@ void ShutdownRuntime() {
     Registry.Structs.clear();
     Registry.UnknownStructs.clear();
     Registry.Enums.clear();
+    Registry.ScriptClassNames.clear();
+    Registry.ScriptObjectPackages.clear();
     Registry.Provider = nullptr;
     Registry.Runtime = nullptr;
 }
