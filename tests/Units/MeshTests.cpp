@@ -99,6 +99,55 @@ TEST(rocoKingdomWorldSignedShortPositions) {
     CHECK(buffer.GetVertexData()[0].Z == 0.5f);
 }
 
+TEST(needForSpeedMobileScaledPositions) {
+    Writer data;
+    data.put<std::uint32_t>(8);
+    data.put<std::uint32_t>(1);
+    data.put<std::uint32_t>(0);
+    for (float value : {1.0f, 2.0f, 3.0f, 2.0f, 2.0f, 2.0f})
+        data.put(value);
+    data.put<std::uint32_t>(0);
+    data.put<std::int32_t>(8);
+    data.put<std::int32_t>(1);
+    data.put<std::int16_t>(100);
+    data.put<std::int16_t>(-50);
+    data.put<std::int16_t>(25);
+    data.put<std::int16_t>(50);
+    FPositionVertexBuffer buffer = readPositions(data, EGame::GAME_NeedForSpeedMobile);
+    REQUIRE(buffer.GetVertexData().Num() == 1);
+    CHECK(buffer.GetVertexData()[0].X == 5.0f);
+    CHECK(buffer.GetVertexData()[0].Y == 0.0f);
+    CHECK(buffer.GetVertexData()[0].Z == 4.0f);
+}
+
+TEST(tamasShadowveilFullPositionsAfterPadding) {
+    Writer data;
+    data.put<std::uint32_t>(12);
+    data.put<std::uint32_t>(1);
+    data.put<std::uint32_t>(0);
+    data.put<std::int32_t>(12);
+    data.put<std::int32_t>(1);
+    data.put(1.0f);
+    data.put(2.0f);
+    data.put(3.0f);
+    FPositionVertexBuffer buffer = readPositions(data, EGame::GAME_TamasShadowveil);
+    REQUIRE(buffer.GetVertexData().Num() == 1);
+    CHECK(buffer.GetVertexData()[0].Z == 3.0f);
+}
+
+TEST(gearsofWarEDayEmptyPositionsHaveNoData) {
+    Writer data;
+    data.put<std::uint32_t>(12);
+    data.put<std::uint32_t>(0);
+    FMemoryReaderView reader(data.bytes);
+    reader.SetGame(EGame::GAME_GearsofWarEDay);
+    FPositionVertexBuffer buffer;
+    buffer.Serialize(reader);
+    CHECK(!reader.IsError());
+    CHECK(reader.Tell() == 8);
+    CHECK(buffer.GetVertexData().Num() == 0);
+}
+
 TEST(rocoKingdomWorldRejectsUnknownStride) {
     Writer data;
     data.put<std::uint32_t>(6);

@@ -2,6 +2,8 @@
 
 #include <string_view>
 
+#include "Engine/Source/Runtime/CoreUObject/UObject/LinkerLoad.h"
+
 namespace ue5parse::runtime {
 
 FArchive& operator<<(FArchive& Ar, FMK1ParameterValue& Value) {
@@ -13,7 +15,7 @@ FArchive& operator<<(FArchive& Ar, FMK1ParameterValue& Value) {
         Ar << Value.FloatValue;
     else if (Type == "int32")
         Ar << Value.IntValue;
-    else if (Type == "object")
+    else if (Type == "object" || Type == "UObject*")
         Ar << Value.ObjectValue;
     else if (Type == "FVector")
         Ar << Value.VectorValue;
@@ -36,6 +38,36 @@ void UMKDialogueTable::Serialize(FArchive& Ar) {
         LoadRow(Ar, RowName);
     }
     Ar.SetUseUnversionedPropertySerialization(bUnversioned);
+}
+
+bool FMKInventoryItemPtrBase::Serialize(FArchive& Ar) {
+    if (Ar.GetGame() != EGame::GAME_MortalKombat1)
+        return false;
+    StaticStruct()->SerializeTaggedProperties(Ar, reinterpret_cast<uint8*>(this));
+    FPackageIndex StructIndex;
+    Ar << StructIndex;
+    SerializeStructByObject(Ar, StructIndex, NonConstStruct);
+    return true;
+}
+
+bool FStructPtrBase::Serialize(FArchive& Ar) {
+    if (Ar.GetGame() != EGame::GAME_MortalKombat1)
+        return false;
+    StaticStruct()->SerializeTaggedProperties(Ar, reinterpret_cast<uint8*>(this));
+    FPackageIndex StructIndex;
+    Ar << StructIndex;
+    SerializeStructByObject(Ar, StructIndex, NonConstStruct);
+    return true;
+}
+
+bool FMKLootDropItemPicker::Serialize(FArchive& Ar) {
+    if (Ar.GetGame() != EGame::GAME_MortalKombat1)
+        return false;
+    StaticStruct()->SerializeTaggedProperties(Ar, reinterpret_cast<uint8*>(this));
+    if (Ar.IsError() || mLootStruct == nullptr)
+        return true;
+    SerializeStructByObject(Ar, mLootStruct.Get(), NonConstStruct);
+    return true;
 }
 
 }

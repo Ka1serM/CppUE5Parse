@@ -140,11 +140,10 @@ void ULandscapeComponent::Serialize(FArchive& Ar) {
         SkipAion2Data(Ar);
         return;
     }
-    //! Arc Raiders writes a vector array and an index array into it.
     if (Ar.GetGame() == EGame::GAME_ArcRaiders) {
-        TArray<FVector3f> Positions;
-        TArray<uint32> Indices;
-        Ar << Positions << Indices;
+        TArray<FVector> ArcRaidersPositions;
+        TArray<uint32> ArcRaidersPositionIndices;
+        Ar << ArcRaidersPositions << ArcRaidersPositionIndices;
     }
     if (bCooked)
         SerializeCookedPlatformData(Ar);

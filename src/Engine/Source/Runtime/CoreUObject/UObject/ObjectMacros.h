@@ -46,6 +46,10 @@ constexpr inline EObjectFlags operator~(EObjectFlags A) {
     return EObjectFlags(~uint32(A));
 }
 
+enum EPackageFlags : uint32 {
+    PKG_UncookedOnly = 0x00000100,
+};
+
 constexpr EObjectFlags RF_PropagateToSubObjects = EObjectFlags(RF_Public | RF_ArchetypeObject | RF_Transactional | RF_Transient);
 
 enum EClassFlags : uint32 {

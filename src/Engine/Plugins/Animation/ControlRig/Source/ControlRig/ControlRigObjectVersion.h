@@ -60,9 +60,9 @@ struct FControlRigObjectVersion {
         LatestVersion = VersionPlusOne - 1
     };
 
+    //! Splitgate 2 stops at RigHierarchyStoresComponents.
     static bool AtLeast(const FArchive& Ar, Type Version) {
-        //! Splitgate 2 stores rig hierarchy components but none of the later UE 5.6 changes.
-        if (Ar.GetGame() == EGame::GAME_Splitgate2 && Ar.IsUnversioned() && Ar.CustomVer(GUID) < 0)
+        if (Ar.GetGame() == EGame::GAME_Splitgate2 && Ar.CustomVer(GUID) < 0)
             return Version <= RigHierarchyStoresComponents;
         return Ar.CustomVerAtLeast(GUID, Version, Since(Version));
     }

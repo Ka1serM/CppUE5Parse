@@ -21,6 +21,8 @@ int32 GetMatrixSize(const FArchive& Ar) {
 
 //! Some games store more data than the transform in each instance.
 int32 GetInstanceTrailingSize(const FArchive& Ar) {
+    if (Ar.GetGame() < EGame::GAME_UE4_0)
+        return LegacyUVBiasSize;
     switch (Ar.GetGame()) {
     case EGame::GAME_DeadIsland2:
         return 1;
@@ -113,6 +115,9 @@ void SerializePerInstanceData(FArchive& Ar, TArray<FInstancedStaticMeshInstanceD
     case EGame::GAME_ThroneAndLiberty:
         SerializeThroneAndLibertyInstanceData(Ar, Instances);
         return;
+    case EGame::GAME_DeadIsland2:
+        SerializeInstances(Ar, Instances, Ar.ReadCount(GetMatrixSize(Ar) + 1), 0);
+        return;
     case EGame::GAME_PlayerUnknownsBattlegrounds: {
         int32 ElementSize = 0;
         Ar << ElementSize;
@@ -121,9 +126,6 @@ void SerializePerInstanceData(FArchive& Ar, TArray<FInstancedStaticMeshInstanceD
         SerializeInstanceData(Ar, Instances, ElementSize == 100 ? 20 : 0);
         return;
     }
-    case EGame::GAME_DeadIsland2:
-        SerializeInstances(Ar, Instances, Ar.ReadCount(GetMatrixSize(Ar) + GetInstanceTrailingSize(Ar)), 0);
-        return;
     default:
         SerializeInstanceData(Ar, Instances);
     }

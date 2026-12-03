@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GameTypes/OuterWorlds2/PropertyDataWithObjects.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/Class.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/ObjectPtr.h"
 #include "Engine/Source/Runtime/Engine/Engine/DataTable.h"
@@ -118,6 +119,69 @@ struct FGameParameterBase {
 
 template <>
 struct TStructOpsTypeTraits<FGameParameterBase> : TStructOpsTypeTraitsBase2<FGameParameterBase> {
+    enum { WithSerializer = true };
+};
+
+//! Mortal Kombat 1 saves the tagged properties of the pointer base and then the pointed struct with its type in front.
+USTRUCT()
+struct FMKInventoryItemPtrBase {
+    GENERATED_BODY()
+    UPROPERTY()
+    FInstancedStruct NonConstStruct;
+
+    bool Serialize(FArchive& Ar);
+};
+
+template <>
+struct TStructOpsTypeTraits<FMKInventoryItemPtrBase> : TStructOpsTypeTraitsBase2<FMKInventoryItemPtrBase> {
+    enum { WithSerializer = true };
+};
+
+USTRUCT()
+struct FStructPtrBase {
+    GENERATED_BODY()
+    UPROPERTY()
+    FInstancedStruct NonConstStruct;
+
+    bool Serialize(FArchive& Ar);
+};
+
+template <>
+struct TStructOpsTypeTraits<FStructPtrBase> : TStructOpsTypeTraitsBase2<FStructPtrBase> {
+    enum { WithSerializer = true };
+};
+
+//! Mortal Kombat 1 saves the loot struct after the tagged properties, of the type that mLootStruct gives.
+USTRUCT()
+struct FMKLootDropItemPicker {
+    GENERATED_BODY()
+    UPROPERTY()
+    TObjectPtr<UObject> mLootStruct = nullptr;
+    UPROPERTY()
+    FInstancedStruct NonConstStruct;
+
+    bool Serialize(FArchive& Ar);
+};
+
+template <>
+struct TStructOpsTypeTraits<FMKLootDropItemPicker> : TStructOpsTypeTraitsBase2<FMKLootDropItemPicker> {
+    enum { WithSerializer = true };
+};
+
+USTRUCT()
+struct FMKInventoryItemSlots {
+    GENERATED_BODY()
+
+    bool Serialize(FArchive& Ar) {
+        if (Ar.GetGame() != EGame::GAME_MortalKombat1)
+            return false;
+        StaticStruct()->SerializeRawProperties(Ar, this);
+        return true;
+    }
+};
+
+template <>
+struct TStructOpsTypeTraits<FMKInventoryItemSlots> : TStructOpsTypeTraitsBase2<FMKInventoryItemSlots> {
     enum { WithSerializer = true };
 };
 

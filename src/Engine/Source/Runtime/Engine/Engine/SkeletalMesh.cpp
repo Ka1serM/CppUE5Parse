@@ -6,6 +6,7 @@
 #include "Engine/Source/Runtime/Engine/EngineUtils.h"
 #include "Engine/Source/Runtime/Engine/Materials/MaterialInterface.h"
 #include "Engine/Source/Runtime/Engine/PhysicsEngine/BodySetup.h"
+#include "Engine/Source/Runtime/Engine/StaticMeshResources.h"
 
 namespace ue5parse::runtime {
 

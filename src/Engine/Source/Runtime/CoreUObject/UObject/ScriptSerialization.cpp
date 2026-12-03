@@ -448,6 +448,11 @@ EExprToken FScriptLinker::SerializeExpr(int32 Depth) {
         Xfer<int8>();
         break;
     default:
+        //! Palworld adds token 0xA2 with a 16-bit EPalWazaID value.
+        if (Expr == static_cast<EExprToken>(0xA2) && Reader.GetGame() == EGame::GAME_Palworld) {
+            Xfer<uint16>();
+            break;
+        }
         ReportLoadProblem("script.token", Struct.GetPathName());
         bFailed = true;
         break;

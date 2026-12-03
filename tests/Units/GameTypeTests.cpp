@@ -14,6 +14,8 @@
 #include "CppUE5Parse/GameTypes/AceCombat7/AceCombat7Decrypt.h"
 #include "CppUE5Parse/GameTypes/ArenaBreakoutInfinite/ArenaBreakoutInfiniteAes.h"
 #include "CppUE5Parse/GameTypes/FinalFantasy7Rebirth/FinalFantasy7RebirthMesh.h"
+#include "CppUE5Parse/GameTypes/HonorOfKingsWorld/HonorOfKingsWorldTangents.h"
+#include "CppUE5Parse/GameTypes/RED/REDLocalizeText.h"
 #include "CppUE5Parse/GameTypes/InZOI/InZOIPakInfo.h"
 #include "CppUE5Parse/GameTypes/PropertyTypeGuesses.h"
 #include "CppUE5Parse/GameTypes/RocoKingdomWorld/RocoKingdomWorldMorphTarget.h"
@@ -25,16 +27,19 @@
 #include "Engine/Source/Runtime/Engine/StaticParameterSet.h"
 #include "Engine/Source/Runtime/RenderCore/ShaderCodeArchive.h"
 #include "GameTypes/ArenaBreakoutInfinite/MFLandscapeProxyMeshComponent.h"
+#include "GameTypes/AceCombat8/LiveWorldData.h"
 #include "GameTypes/AshesOfCreation/AoCDBCReader.h"
 #include "GameTypes/Brickadia/BrickStudGroup.h"
 #include "GameTypes/Concord/PMTimelineEvent.h"
 #include "GameTypes/DeadByDaylight/BhvrBarkNodeTemplate.h"
 #include "GameTypes/DuneAwakening/DuneStructs.h"
+#include "GameTypes/GearsOfWarEDay/TCNamedParam.h"
 #include "GameTypes/FinalFantasy7Rebirth/MemoryMappedAsset.h"
 #include "GameTypes/Lego2KDrive/LegoPartGeometry.h"
 #include "GameTypes/LordOfMysteries/KGVariantValue.h"
 #include "GameTypes/MarvelRivals/DecalChannels.h"
 #include "GameTypes/MortalKombat1/MK1Structs.h"
+#include "GameTypes/Nascar/IRMesh.h"
 #include "GameTypes/OctopathTraveler/BinaryAsset.h"
 #include "GameTypes/OuterWorlds2/PropertyDataWithObjects.h"
 #include "GameTypes/Psychonauts2/P2Attribute.h"
@@ -188,6 +193,29 @@ TEST(finalFantasy7RebirthIndexBufferUnpacksBatches) {
     REQUIRE(decoded->has_value());
     CHECK((*decoded)->sectionTriangleCounts == std::vector<std::uint32_t>{1});
     CHECK((*decoded)->indices == (std::vector<std::uint32_t>{11, 12, 13}));
+}
+
+TEST(finalFantasy7RebirthTangentsUnpackOctahedralNormal) {
+    auto tangents = ue5parse::decodeFinalFantasy7RebirthTangents(0x3FFu | 1u << 31);
+    CHECK(tangents.tangentZ == (std::array<float, 4>{1.0f, 0.0f, 0.0f, 1.0f}));
+    CHECK(tangents.tangentX == (std::array<float, 4>{0.0f, 1.0f, 0.0f, 0.0f}));
+}
+
+TEST(qTangentKeepsBinormalSignInW) {
+    auto identity = ue5parse::decodeQTangent({0.0f, 0.0f, 0.0f, -1.0f});
+    CHECK(identity.tangentX == (std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f}));
+    CHECK(identity.tangentZ == (std::array<float, 4>{0.0f, 0.0f, 1.0f, -1.0f}));
+    auto turned = ue5parse::decodeQTangent({0.0f, 0.0f, 0.5f, 0.5f});
+    CHECK(std::abs(turned.tangentX[0]) < 1e-6f);
+    CHECK(std::abs(turned.tangentX[1] - 1.0f) < 1e-6f);
+    CHECK(turned.tangentZ[3] == 1.0f);
+}
+
+TEST(redLocalizeTextPairsKeyAndTextLines) {
+    std::string_view text = "\xEF\xBB\xBFkey1\r\nfirst\nkey2\rsecond\r\nlonely";
+    auto entries = ue5parse::decodeREDLocalizeText(std::as_bytes(std::span(text)));
+    using Entry = std::pair<std::string, std::string>;
+    CHECK(entries == (std::vector<Entry>{{"key1", "first"}, {"key2", "second"}}));
 }
 
 TEST(finalFantasy7RebirthIndexBufferWithoutBatchesKeepsStockBuffer) {
@@ -532,6 +560,102 @@ TEST(theLastCaretakerTransformUnpacksHalfFloats) {
     CHECK(Transform.Scale.X == 1.0f);
     CHECK(Transform.Scale.Y == 2.0f);
     CHECK(Transform.Scale.Z == -1.0f);
+}
+
+namespace {
+
+class StringNameArchive : public rt::FMemoryReaderView {
+public:
+    using rt::FMemoryReaderView::FMemoryReaderView;
+    using rt::FMemoryReaderView::operator<<;
+
+    rt::FArchive& operator<<(rt::FName& Value) override {
+        rt::FString Text;
+        *this << Text;
+        Value = rt::FName(Text.ToUtf8());
+        return *this;
+    }
+};
+
+}
+
+TEST(gearsofWarEDayNamedParamReadsKeyAndValue) {
+    std::vector<std::byte> bytes;
+    appendWords(bytes, {1});
+    appendString(bytes, "Param");
+    appendString(bytes, "Key");
+    appendWords(bytes, {std::bit_cast<std::uint32_t>(2.5f), 0});
+    StringNameArchive Ar(bytes);
+    rt::FTCPresentationCueNamedParam_Float Param;
+    Ar.SetGame(ue5parse::EGame::GAME_UE5_6);
+    CHECK(!Param.Serialize(Ar));
+    Ar.SetGame(ue5parse::EGame::GAME_GearsofWarEDay);
+    CHECK(Param.Serialize(Ar));
+    CHECK(!Ar.IsError());
+    CHECK(Ar.AtEnd());
+    CHECK(Param.bHasDefaultValue);
+    CHECK(Param.ParamName == rt::FName("Param"));
+    CHECK(Param.Key == rt::FName("Key"));
+    CHECK(Param.Value == 2.5f);
+}
+
+TEST(nascarMeshBufferFlipsTangentSignBits) {
+    std::vector<std::byte> bytes;
+    appendWords(bytes, {2, 0, 1, 0, std::bit_cast<std::uint32_t>(1.0f)});
+    appendWords(bytes, {1, 2});
+    bytes.insert(bytes.end(), {std::byte{1}, std::byte{2}});
+    appendWords(bytes, {1, 2});
+    bytes.insert(bytes.end(), {std::byte{0x00}, std::byte{0xff}});
+    appendWords(bytes, {1, 0, 2, 1, 1});
+    bytes.push_back(std::byte{7});
+    StringNameArchive Ar(bytes);
+    rt::FIRMeshBuffer Buffer;
+    Buffer.Serialize(Ar);
+    CHECK(!Ar.IsError());
+    CHECK(Ar.AtEnd());
+    CHECK(Buffer.NumCoords == 2);
+    CHECK(Buffer.bIsSkeletalMesh);
+    CHECK(Buffer.GetPositionStride() == 20);
+    REQUIRE(Buffer.TangentData.Num() == 2);
+    CHECK(Buffer.TangentData[0] == 0x80);
+    CHECK(Buffer.TangentData[1] == 0x7f);
+    CHECK(Buffer.IndexStride == 2);
+    REQUIRE(Buffer.IndexData.Num() == 1);
+    CHECK(Buffer.IndexData[0] == 7);
+}
+
+TEST(aceCombat8DescriptionsNest) {
+    std::vector<std::byte> bytes;
+    appendWords(bytes, {1, 1});
+    appendString(bytes, "Outer");
+    bytes.push_back(std::byte{2});
+    appendWords(bytes, {3, 1, 1});
+    appendString(bytes, "Inner");
+    bytes.push_back(std::byte{0});
+    appendWords(bytes, {4, 0});
+    StringNameArchive Ar(bytes);
+    std::vector<rt::FACE8Description> Descriptions;
+    rt::SerializeACE8Descriptions(Ar, Descriptions);
+    CHECK(!Ar.IsError());
+    CHECK(Ar.AtEnd());
+    REQUIRE(Descriptions.size() == 1);
+    CHECK(Descriptions[0].Name == rt::FName("Outer"));
+    CHECK(Descriptions[0].Type == 2);
+    CHECK(Descriptions[0].UnitCount == 3);
+    REQUIRE(Descriptions[0].Inner.size() == 1);
+    CHECK(Descriptions[0].Inner[0].Name == rt::FName("Inner"));
+    CHECK(Descriptions[0].Inner[0].UnitCount == 4);
+}
+
+TEST(aceCombat8DescriptionsNeedMatchingCapacity) {
+    std::vector<std::byte> bytes;
+    appendWords(bytes, {1, 2});
+    appendString(bytes, "Outer");
+    appendWords(bytes, {0, 0, 0});
+    StringNameArchive Ar(bytes);
+    std::vector<rt::FACE8Description> Descriptions;
+    rt::SerializeACE8Descriptions(Ar, Descriptions);
+    CHECK(Ar.IsError());
 }
 
 TEST(sudsValueSkipsFourBytesBeforeNames) {

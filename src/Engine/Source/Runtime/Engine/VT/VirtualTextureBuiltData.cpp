@@ -8,9 +8,9 @@ namespace ue5parse::runtime {
 
 namespace {
 
-//! UE 4.27 widens the codec payload offset of a chunk from uint16 to uint32.
+//! UE 4.27 widens the codec payload offset of a chunk from uint16 to uint32; Delta Force keeps uint16.
 void SerializeCodecPayloadOffset(FArchive& Ar, uint32& Offset) {
-    if (Ar.GetGame() >= EGame::GAME_UE4_27) {
+    if (Ar.GetGame() >= EGame::GAME_UE4_27 && Ar.GetGame() != EGame::GAME_DeltaForce) {
         Ar << Offset;
         return;
     }
@@ -78,14 +78,13 @@ void FVirtualTextureBuiltData::Serialize(FArchive& Ar) {
     Chunks.Empty(NumChunks);
     for (int32 ChunkIndex = 0; ChunkIndex < NumChunks && !Ar.IsError(); ChunkIndex++) {
         FVirtualTextureDataChunk& Chunk = Chunks[Chunks.AddDefaulted()];
-        if (bHasTileOffsetData)
+        if (bHasTileOffsetData || Ar.GetGame() == EGame::GAME_WutheringWaves)
             Ar << Chunk.BulkDataHash;
         Ar << Chunk.SizeInBytes << Chunk.CodecPayloadSize;
         for (uint32 Layer = 0; Layer < NumLayers; Layer++) {
             uint8 Codec = 0;
             Ar << Codec;
-            if (Ar.GetGame() != EGame::GAME_DeltaForce)
-                SerializeCodecPayloadOffset(Ar, Chunk.CodecPayloadOffset[Layer]);
+            SerializeCodecPayloadOffset(Ar, Chunk.CodecPayloadOffset[Layer]);
             Chunk.CodecType[Layer] = static_cast<EVirtualTextureCodec>(Codec);
         }
         Chunk.BulkData.Serialize(Ar);
