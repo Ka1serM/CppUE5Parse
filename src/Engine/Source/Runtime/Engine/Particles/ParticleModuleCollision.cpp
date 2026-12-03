@@ -17,6 +17,11 @@ namespace ue5parse::runtime {
 
 static float GParticleCollisionIgnoreInvisibleTime = .1f;
 
+UParticleModuleCollisionGPU::UParticleModuleCollisionGPU(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer) {
+    bSpawnModule = false;
+    bUpdateModule = false;
+}
+
 UParticleModuleCollision::UParticleModuleCollision(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer) {
     bSpawnModule = true;
     bUpdateModule = true;

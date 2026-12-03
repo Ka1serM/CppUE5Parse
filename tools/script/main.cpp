@@ -65,10 +65,15 @@ private:
         const auto* Field = reinterpret_cast<const rt::FField*>(static_cast<std::uintptr_t>(Read<rt::ScriptPointerType>()));
         return Field != nullptr ? Field->GetName().ToUtf8() : std::string("null");
     }
+    double Component() {
+        if (rt::HasFloatScriptConstants(rt::GetRuntimeProvider().getGame()))
+            return Read<float>();
+        return Read<double>();
+    }
     std::string Name() {
         rt::uint32 Index = 0;
         std::memcpy(&Index, Code + Offset, sizeof(Index));
-        Offset += rt::ScriptNameSize;
+        Offset += rt::GetScriptNameSize(rt::GetRuntimeProvider().getGame());
         return Index < static_cast<rt::uint32>(Struct.ScriptNames.Num()) ? rt::NameToString(Struct.ScriptNames[Index]).ToUtf8() : "?";
     }
     std::string String(bool bWide) {
@@ -135,7 +140,8 @@ std::string FScriptPrinter::Expr() {
     case EX_NothingInt32:
         return std::format("nothing({})", Read<int32>());
     case EX_Let: {
-        Property();
+        if (!HasLegacyLetAndContext(GetRuntimeProvider().getGame()))
+            Property();
         std::string Target = Expr();
         return Target + " = " + Expr();
     }
@@ -161,6 +167,8 @@ std::string FScriptPrinter::Expr() {
         std::string Context = Expr();
         Read<CodeSkipSizeType>();
         Property();
+        if (HasLegacyLetAndContext(GetRuntimeProvider().getGame()))
+            Read<uint8>();
         return Context + "->" + Expr();
     }
     case EX_MetaCast: {
@@ -227,7 +235,7 @@ std::string FScriptPrinter::Expr() {
         return "'" + Name() + "'";
     case EX_RotationConst:
     case EX_VectorConst: {
-        const double X = Read<double>(), Y = Read<double>(), Z = Read<double>();
+        const double X = Component(), Y = Component(), Z = Component();
         return std::format("{}({}, {}, {})", Token == EX_VectorConst ? "Vector" : "Rotator", X, Y, Z);
     }
     case EX_Vector3fConst: {
@@ -237,7 +245,7 @@ std::string FScriptPrinter::Expr() {
     case EX_TransformConst: {
         std::string Text = "Transform(";
         for (int i = 0; i < 10; i++)
-            Text += std::format("{}{}", i ? ", " : "", Read<double>());
+            Text += std::format("{}{}", i ? ", " : "", Component());
         return Text + ")";
     }
     case EX_ByteConst:
@@ -256,7 +264,7 @@ std::string FScriptPrinter::Expr() {
     case EX_NoInterface:
         return "no_interface";
     case EX_TextConst: {
-        const uint8 Type = Read<uint8>();
+        const uint8 Type = HasTextLiteralType(GetRuntimeProvider().getGame()) ? Read<uint8>() : 1;
         switch (Type) {
         case 0:
             return "text()";
@@ -416,7 +424,7 @@ void PrintFunction(rt::UFunction& Function) {
 
 int main(int argc, char** argv) {
     if (argc < 4) {
-        std::fprintf(stderr, "ue5script <Paks folder> <file.usmap> <class or function path>...\n");
+        std::fprintf(stderr, "ue5script <Paks folder> <file.usmap | -> <class or function path>...\n");
         return 2;
     }
     MountOptions Options;
@@ -436,11 +444,22 @@ int main(int argc, char** argv) {
         Keys.add(FGuid{}, *Parsed);
         Options.decryptor = std::make_unique<AesDecryptor>(Keys);
     }
-    Result<std::unique_ptr<FileSource>> Mappings = openLocalFile(argv[2]);
-    if (!Mappings)
-        return 1;
-    Options.mappings = std::move(*Mappings);
+    //! Tagged properties need no mappings, so "-" leaves them out.
+    if (std::string_view(argv[2]) != "-") {
+        Result<std::unique_ptr<FileSource>> Mappings = openLocalFile(argv[2]);
+        if (!Mappings)
+            return 1;
+        Options.mappings = std::move(*Mappings);
+    }
     Options.game = EGame::GAME_Valorant;
+    if (const char* GameName = std::getenv("UE5_GAME")) {
+        std::optional<EGame> Game = parseGame(GameName);
+        if (!Game) {
+            std::fprintf(stderr, "UE5_GAME is not an engine version or game preset\n");
+            return 1;
+        }
+        Options.game = *Game;
+    }
     Result<MountedGame> Game = mount(std::move(Options));
     if (!Game) {
         std::fprintf(stderr, "mount failed: %s\n", getErrorName(Game.error().code));

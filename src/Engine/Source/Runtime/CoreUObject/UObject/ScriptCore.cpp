@@ -163,6 +163,10 @@ FName FFrame::ReadName() {
     return Node->ScriptNames.IsValidIndex(static_cast<int32>(Index)) ? Node->ScriptNames[static_cast<int32>(Index)] : FName();
 }
 
+double FFrame::ReadConstantComponent() {
+    return HasFloatScriptConstants(GetRuntimeProvider().getGame()) ? ReadFloat() : ReadDouble();
+}
+
 VariableSizeType FFrame::ReadVariableSize(FProperty** ExpressionField) {
     FProperty* Property = CastField<FProperty>(ReadField());
     if (HasLegacyLetAndContext(GetRuntimeProvider().getGame()))
@@ -339,6 +343,11 @@ void ProcessLocalFunction(UObject* Context, UFunction* Fn, FFrame& Stack, RESULT
 
 void ProcessLocalScriptFunction(UObject* Context, FFrame& Stack, RESULT_DECL) {
     UFunction* Function = Stack.Node;
+    //! A function whose bytecode could not be linked has no script to run.
+    if (Function->Script.Num() == 0) {
+        ClearReturnValue(Function->GetReturnProperty(), RESULT_PARAM);
+        return;
+    }
     alignas(16) uint8 Buffer[MAX_SIMPLE_RETURN_VALUE_SIZE];
     FBlueprintContextTracker& Tracker = GContextTracker;
     if (Tracker.bRanaway) {
@@ -1155,7 +1164,9 @@ DEFINE_FUNCTION(UObject::execUnicodeStringConst) {
 }
 
 DEFINE_FUNCTION(UObject::execTextConst) {
-    const EBlueprintTextLiteralType TextLiteralType = static_cast<EBlueprintTextLiteralType>(*Stack.Code++);
+    const EBlueprintTextLiteralType TextLiteralType = HasTextLiteralType(GetRuntimeProvider().getGame())
+                                                          ? static_cast<EBlueprintTextLiteralType>(*Stack.Code++)
+                                                          : EBlueprintTextLiteralType::LocalizedText;
     switch (TextLiteralType) {
     case EBlueprintTextLiteralType::Empty:
         *static_cast<FText*>(RESULT_PARAM) = FText::GetEmpty();
@@ -1248,16 +1259,16 @@ DEFINE_FUNCTION(UObject::execByteConst) {
 
 DEFINE_FUNCTION(UObject::execRotationConst) {
     FRotator* Rotator = static_cast<FRotator*>(RESULT_PARAM);
-    Rotator->Pitch = Stack.ReadDouble();
-    Rotator->Yaw = Stack.ReadDouble();
-    Rotator->Roll = Stack.ReadDouble();
+    Rotator->Pitch = Stack.ReadConstantComponent();
+    Rotator->Yaw = Stack.ReadConstantComponent();
+    Rotator->Roll = Stack.ReadConstantComponent();
 }
 
 DEFINE_FUNCTION(UObject::execVectorConst) {
     FVector* Vector = static_cast<FVector*>(RESULT_PARAM);
-    Vector->X = Stack.ReadDouble();
-    Vector->Y = Stack.ReadDouble();
-    Vector->Z = Stack.ReadDouble();
+    Vector->X = Stack.ReadConstantComponent();
+    Vector->Y = Stack.ReadConstantComponent();
+    Vector->Z = Stack.ReadConstantComponent();
 }
 
 DEFINE_FUNCTION(UObject::execVector3fConst) {
@@ -1269,16 +1280,16 @@ DEFINE_FUNCTION(UObject::execVector3fConst) {
 
 DEFINE_FUNCTION(UObject::execTransformConst) {
     FTransform* Transform = static_cast<FTransform*>(RESULT_PARAM);
-    Transform->Rotation.X = Stack.ReadDouble();
-    Transform->Rotation.Y = Stack.ReadDouble();
-    Transform->Rotation.Z = Stack.ReadDouble();
-    Transform->Rotation.W = Stack.ReadDouble();
-    Transform->Translation.X = Stack.ReadDouble();
-    Transform->Translation.Y = Stack.ReadDouble();
-    Transform->Translation.Z = Stack.ReadDouble();
-    Transform->Scale3D.X = Stack.ReadDouble();
-    Transform->Scale3D.Y = Stack.ReadDouble();
-    Transform->Scale3D.Z = Stack.ReadDouble();
+    Transform->Rotation.X = Stack.ReadConstantComponent();
+    Transform->Rotation.Y = Stack.ReadConstantComponent();
+    Transform->Rotation.Z = Stack.ReadConstantComponent();
+    Transform->Rotation.W = Stack.ReadConstantComponent();
+    Transform->Translation.X = Stack.ReadConstantComponent();
+    Transform->Translation.Y = Stack.ReadConstantComponent();
+    Transform->Translation.Z = Stack.ReadConstantComponent();
+    Transform->Scale3D.X = Stack.ReadConstantComponent();
+    Transform->Scale3D.Y = Stack.ReadConstantComponent();
+    Transform->Scale3D.Z = Stack.ReadConstantComponent();
 }
 
 DEFINE_FUNCTION(UObject::execStructConst) {

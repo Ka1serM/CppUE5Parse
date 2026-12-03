@@ -21,6 +21,13 @@ enum EParticleCollisionComplete : int {
     EPCC_MAX,
 };
 
+namespace EParticleCollisionResponse {
+
+UENUM()
+enum Type : int32 { Bounce, Stop, Kill };
+
+}
+
 UCLASS(abstract)
 class UParticleModuleCollisionBase : public UParticleModule {
     GENERATED_BODY()
@@ -74,6 +81,32 @@ public:
     uint32 PrepPerInstanceBlock(FParticleEmitterInstance* Owner, void* InstData) override;
     virtual bool PerformCollisionCheck(FParticleEmitterInstance* Owner, FBaseParticle* InParticle, FHitResult& Hit, AActor* SourceActor, const FVector& End,
                                        const FVector& Start, const FVector& Extent);
+};
+
+UCLASS()
+class UParticleModuleCollisionGPU : public UParticleModuleCollisionBase {
+    GENERATED_BODY()
+public:
+    explicit UParticleModuleCollisionGPU(const FObjectInitializer& ObjectInitializer);
+
+    UPROPERTY()
+    FRawDistributionFloat Resilience;
+    UPROPERTY()
+    FRawDistributionFloat ResilienceScaleOverLife;
+    UPROPERTY()
+    float Friction = 0.0f;
+    UPROPERTY()
+    float RandomSpread = 0.0f;
+    UPROPERTY()
+    float RandomDistribution = 2.0f;
+    UPROPERTY()
+    float RadiusScale = 1.0f;
+    UPROPERTY()
+    float RadiusBias = 0.0f;
+    UPROPERTY()
+    TEnumAsByte<EParticleCollisionResponse::Type> Response = EParticleCollisionResponse::Bounce;
+    UPROPERTY()
+    TEnumAsByte<EParticleCollisionMode::Type> CollisionMode;
 };
 
 }

@@ -87,6 +87,7 @@ struct FFrame {
     }
     float ReadFloat() { return Read<float>(); }
     double ReadDouble() { return Read<double>(); }
+    double ReadConstantComponent();
     int32 ReadWord() { return Read<uint16>(); }
     UObject* ReadObject() { return reinterpret_cast<UObject*>(static_cast<uintptr_t>(Read<ScriptPointerType>())); }
     FProperty* ReadProperty() {

@@ -63,6 +63,12 @@ private:
         }
         Append(&Cast, sizeof(Cast));
     }
+    void XferConstantComponent() {
+        if (HasFloatScriptConstants(Reader.GetGame()))
+            Xfer<float>();
+        else
+            Xfer<double>();
+    }
     void XferName() {
         FName Name;
         Reader << Name;
@@ -82,19 +88,19 @@ private:
         AppendPointer(Object);
         return Object;
     }
-    //! UE 4.12 adds the literal type and UE 5.8 adds the localized text with notes before the invariant text.
+    //! UE 5.8 adds the localized text with notes before the invariant text.
     EBlueprintTextLiteralType XferTextLiteralType() {
-        EBlueprintTextLiteralType Type = EBlueprintTextLiteralType::LocalizedText;
-        if (Reader.GetGame() >= EGame::GAME_UE4_12) {
-            const uint8 Stored = Reader.Read<uint8>();
-            constexpr EBlueprintTextLiteralType LegacyTypes[] = {EBlueprintTextLiteralType::Empty, EBlueprintTextLiteralType::LocalizedText,
-                                                                 EBlueprintTextLiteralType::InvariantText, EBlueprintTextLiteralType::LiteralString,
-                                                                 EBlueprintTextLiteralType::StringTableEntry};
-            if (Reader.GetGame() >= EGame::GAME_UE5_8)
-                Type = Stored <= uint8(EBlueprintTextLiteralType::StringTableEntry) ? EBlueprintTextLiteralType(Stored) : EBlueprintTextLiteralType::Empty;
-            else
-                Type = Stored < std::size(LegacyTypes) ? LegacyTypes[Stored] : EBlueprintTextLiteralType::Empty;
-        }
+        if (!HasTextLiteralType(Reader.GetGame()))
+            return EBlueprintTextLiteralType::LocalizedText;
+        constexpr EBlueprintTextLiteralType LegacyTypes[] = {EBlueprintTextLiteralType::Empty, EBlueprintTextLiteralType::LocalizedText,
+                                                             EBlueprintTextLiteralType::InvariantText, EBlueprintTextLiteralType::LiteralString,
+                                                             EBlueprintTextLiteralType::StringTableEntry};
+        const uint8 Stored = Reader.Read<uint8>();
+        EBlueprintTextLiteralType Type;
+        if (Reader.GetGame() >= EGame::GAME_UE5_8)
+            Type = Stored <= uint8(EBlueprintTextLiteralType::StringTableEntry) ? EBlueprintTextLiteralType(Stored) : EBlueprintTextLiteralType::Empty;
+        else
+            Type = Stored < std::size(LegacyTypes) ? LegacyTypes[Stored] : EBlueprintTextLiteralType::Empty;
         Append(&Type, 1);
         return Type;
     }
@@ -347,9 +353,8 @@ EExprToken FScriptLinker::SerializeExpr(int32 Depth) {
         break;
     case EX_RotationConst:
     case EX_VectorConst:
-        Xfer<double>();
-        Xfer<double>();
-        Xfer<double>();
+        for (int i = 0; i < 3; i++)
+            XferConstantComponent();
         break;
     case EX_Vector3fConst:
         Xfer<float>();
@@ -358,7 +363,7 @@ EExprToken FScriptLinker::SerializeExpr(int32 Depth) {
         break;
     case EX_TransformConst:
         for (int i = 0; i < 10; i++)
-            Xfer<double>();
+            XferConstantComponent();
         break;
     case EX_StructConst:
         XferObject();

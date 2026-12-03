@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "CppUE5Parse/Provider/FileProvider.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/PropertyAccess.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/ScriptMacros.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/UnrealType.h"
@@ -21,6 +22,11 @@ bool StepArray(FFrame& Stack, FWildcardArray& Out) {
     Stack.StepCompiledIn(nullptr);
     Out.Address = Stack.MostRecentPropertyAddress;
     Out.Property = CastField<FArrayProperty>(Stack.MostRecentProperty);
+    //! UE 4.8 and older pass the array property as an object after each wildcard array.
+    if (GetRuntimeProvider().getGame() < EGame::GAME_UE4_9) {
+        UObject* ArrayProperty = nullptr;
+        Stack.StepCompiledIn(&ArrayProperty);
+    }
     if (Out.Property != nullptr && Out.Address != nullptr)
         return true;
     Stack.bArrayContextFailed = true;

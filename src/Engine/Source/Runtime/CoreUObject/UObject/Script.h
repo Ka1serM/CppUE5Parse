@@ -23,6 +23,16 @@ constexpr bool HasLegacyLetAndContext(EGame Game) {
     return Game < EGame::GAME_UE4_9;
 }
 
+//! UE 4.11 and older keep a text constant as its source string, key and namespace with no literal type before them.
+constexpr bool HasTextLiteralType(EGame Game) {
+    return Game >= EGame::GAME_UE4_12;
+}
+
+//! UE 4 keeps the components of rotation, vector and transform constants as 32-bit floats; UE 5.0 keeps doubles.
+constexpr bool HasFloatScriptConstants(EGame Game) {
+    return Game < EGame::GAME_UE5_0;
+}
+
 constexpr int32 MAX_SIMPLE_RETURN_VALUE_SIZE = 64;
 
 #define RESULT_DECL void* const RESULT_PARAM
