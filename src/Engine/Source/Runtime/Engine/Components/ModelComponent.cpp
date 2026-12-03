@@ -7,7 +7,27 @@
 
 namespace ue5parse::runtime {
 
+namespace {
+
+FArchive& SerializeLegacyModelElement(FArchive& Ar, FModelElement& Element) {
+    if (Ar.UEVer() < EUnrealEngineObjectUE3Version::LIGHTMAP_NON_UOBJECT) {
+        int32 LightMapIndex = 0;
+        Ar << LightMapIndex;
+    } else {
+        FLightMapRef LightMap;
+        Ar << LightMap;
+    }
+    Ar << Element.Component << Element.Material << Element.Nodes;
+    TArray<int32> ShadowMaps;
+    TArray<FGuid> IrrelevantLights;
+    return Ar << ShadowMaps << IrrelevantLights;
+}
+
+}
+
 FArchive& operator<<(FArchive& Ar, FModelElement& Element) {
+    if (Ar.GetGame() < EGame::GAME_UE4_0)
+        return SerializeLegacyModelElement(Ar, Element);
     const bool bLegacyMapBuildData =
         !Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::MapBuildDataSeparatePackage, EGame::GAME_UE4_14);
     if (bLegacyMapBuildData) {
@@ -40,7 +60,15 @@ void UModelComponent::Serialize(FArchive& Ar) {
         int32 DummyZoneIndex = 0;
         Ar << DummyZoneIndex;
     }
-    Ar << Elements << ComponentIndex << Nodes;
+    Ar << Elements;
+    if (Ar.GetGame() < EGame::GAME_UE4_0) {
+        uint16 LegacyComponentIndex = 0;
+        Ar << LegacyComponentIndex;
+        ComponentIndex = LegacyComponentIndex;
+    } else {
+        Ar << ComponentIndex;
+    }
+    Ar << Nodes;
 }
 
 }

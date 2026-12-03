@@ -162,6 +162,8 @@ public:
                                  const FCollisionQueryParams& Params) const;
 
 private:
+    void SerializeLegacy(FArchive& Ar);
+
     FTimerManager TimerManager;
     FWorldPSCPool PSCPool;
     FLatentActionManager LatentActionManager;

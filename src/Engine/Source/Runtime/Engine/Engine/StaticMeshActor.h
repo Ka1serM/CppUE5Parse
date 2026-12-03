@@ -23,6 +23,9 @@ public:
     ENavDataGatheringMode NavigationGeometryGatheringMode = ENavDataGatheringMode::Default;
 
     explicit AStaticMeshActor(const FObjectInitializer& ObjectInitializer);
+
+protected:
+    USceneComponent* GetLegacyRootComponent(const TArray<USceneComponent*>& LegacyComponents) const override;
 };
 
 }

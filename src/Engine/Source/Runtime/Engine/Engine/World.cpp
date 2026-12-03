@@ -29,6 +29,10 @@ void UWorld::Serialize(FArchive& Ar) {
     UObject* Level = nullptr;
     Ar << Level;
     PersistentLevel = Cast<ULevel>(Level);
+    if (Ar.GetGame() < EGame::GAME_UE4_0) {
+        SerializeLegacy(Ar);
+        return;
+    }
     if (Ar.UEVer() < EUnrealEngineObjectUE4Version::ADD_EDITOR_VIEWS) {
         FLevelViewportInfo EditorViews[4];
         for (FLevelViewportInfo& EditorView : EditorViews)
@@ -49,6 +53,25 @@ void UWorld::Serialize(FArchive& Ar) {
         Ar << Streaming;
         StreamingLevels.Add(Cast<ULevelStreaming>(Streaming));
     }
+}
+
+//! A UE3 world has no streaming levels; UE3 keeps them in the WorldInfo actor.
+void UWorld::SerializeLegacy(FArchive& Ar) {
+    using V3 = EUnrealEngineObjectUE3Version;
+    constexpr int64 PackageIndexSize = sizeof(int32);
+    if (Ar.UEVer() >= V3::WORLD_PERSISTENT_FACEFXANIMSET)
+        Ar.SkipBytes(PackageIndexSize);
+    FLevelViewportInfo EditorViews[4];
+    for (FLevelViewportInfo& EditorView : EditorViews)
+        Ar << EditorView;
+    Ar.SkipBytes(PackageIndexSize);
+    if (Ar.UEVer() >= V3::ADDED_DECAL_MANAGER && Ar.UEVer() < V3::REMOVED_DECAL_MANAGER_FROM_UWORLD)
+        Ar.SkipBytes(PackageIndexSize);
+    //! Dishonored ends the world before ExtraReferencedObjects.
+    if (Ar.GetGame() == EGame::GAME_Dishonored)
+        return;
+    if (Ar.UEVer() >= V3::ADDED_WORLD_EXTRA_REFERENCED_OBJECTS)
+        Ar << ExtraReferencedObjects;
 }
 
 UWorld* UWorld::CreateWorld(EWorldType::Type InWorldType, FName WorldName) {

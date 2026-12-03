@@ -22,6 +22,7 @@ public:
 
     explicit UBrushComponent(const FObjectInitializer& ObjectInitializer);
 
+    void Serialize(FArchive& Ar) override;
     void PostLoad() override;
 };
 
