@@ -14,14 +14,21 @@ void UAkAudioBank::Serialize(FArchive& Ar) {
     case EGame::GAME_HogwartsLegacy:
     case EGame::GAME_Farlight84:
     case EGame::GAME_ArenaBreakoutInfinite:
+    case EGame::GAME_ArenaBreakoutMobile:
     case EGame::GAME_LittleNightmares3:
         return;
-    //! Fate Trigger and Century: Age of Ashes save one property of the bank without a tag instead of the cooked data.
+    //! Fate Trigger, Ghostwire: Tokyo and Century: Age of Ashes save one property of the bank without a tag instead of the cooked data.
     case EGame::GAME_FateTrigger:
+    case EGame::GAME_GhostwireTokyo:
         SerializeRawProperty(Ar, 4);
         return;
     case EGame::GAME_CenturyAgeofAshes:
         SerializeRawProperty(Ar, 2);
+        return;
+    //! Gears of War: E-Day saves every property of the bank without a tag, last property first.
+    case EGame::GAME_GearsofWarEDay:
+        for (int32 SchemaIndex = StaticClass()->OwnUnversionedSlots.Num() - 1; SchemaIndex >= 0 && !Ar.IsError(); SchemaIndex--)
+            SerializeRawProperty(Ar, SchemaIndex);
         return;
     default:
         break;
