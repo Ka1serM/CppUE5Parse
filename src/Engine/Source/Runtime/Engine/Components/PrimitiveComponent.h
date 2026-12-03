@@ -342,6 +342,9 @@ public:
     void SetCollisionResponseToChannel(TEnumAsByte<ECollisionChannel> Channel, TEnumAsByte<ECollisionResponse> NewResponse) {}
     bool IsAnySimulatingPhysics() const { return false; }
     void AddImpulseAtLocation(FVector Impulse, FVector Location, FName BoneName = NAME_None) {}
+
+private:
+    void SerializeLegacy(FArchive& Ar);
 };
 
 }

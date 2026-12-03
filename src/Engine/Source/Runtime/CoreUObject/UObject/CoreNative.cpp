@@ -14,6 +14,7 @@
 #include "Engine/Source/Runtime/CoreUObject/StructUtils/InstancedStructContainer.h"
 #include "Engine/Source/Runtime/CoreUObject/StructUtils/PropertyBag.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/Class.h"
+#include "Engine/Source/Runtime/CoreUObject/UObject/Component.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/NoExportTypes.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/PropertyTag.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/SoftObjectPtr.h"
@@ -821,6 +822,7 @@ const FNativeClassInfo CoreClasses[] = {
     NATIVE_CLASS_INFO(UEnum, CoreUObjectPackage, "Enum", "Field", 0, CASTCLASS_UEnum),
     NATIVE_CLASS_INFO(UPackage, CoreUObjectPackage, "Package", "Object", 0, CASTCLASS_UPackage),
     NATIVE_CLASS_INFO(UInterface, CoreUObjectPackage, "Interface", "Object", CLASS_Interface | CLASS_Abstract),
+    NATIVE_CLASS_INFO(UComponent, CoreUObjectPackage, "Component", "Object", CLASS_Abstract),
     NATIVE_CLASS_INFO(UProperty, CoreUObjectPackage, "Property", "Field"),
     NATIVE_CLASS_INFO(UNumericProperty, CoreUObjectPackage, "NumericProperty", "Property"),
     NATIVE_CLASS_INFO(UByteProperty, CoreUObjectPackage, "ByteProperty", "NumericProperty"),

@@ -380,7 +380,7 @@ void FColorVertexBuffer::Init(TArray<FColor>&& InVertexData) {
 }
 
 void FColorVertexBuffer::Serialize(FArchive& Ar) {
-    FStripDataFlags StripFlags(Ar);
+    FStripDataFlags StripFlags(Ar, EUnrealEngineObjectUE4Version::STATIC_SKELETAL_MESH_SERIALIZATION_FIX);
     Ar << Stride << NumVertices;
     if (Ar.IsError() || StripFlags.IsAudioVisualDataStripped() || NumVertices == 0)
         return;

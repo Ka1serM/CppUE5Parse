@@ -243,8 +243,21 @@ template <class T>
 FArchive& operator<<(FArchive& Ar, TVector4<T>& V) {
     return SerializeReals(Ar, V.X, V.Y, V.Z, V.W);
 }
+//! UE3 stores a rotator as int32 Unreal rotation units, 65536 for 360 degrees.
+template <class T>
+FArchive& SerializeLegacyRotator(FArchive& Ar, TRotator<T>& R) {
+    constexpr T DegreesPerUnit = T(360) / T(65536);
+    for (T* Component : {&R.Pitch, &R.Yaw, &R.Roll}) {
+        int32 Units = static_cast<int32>(*Component / DegreesPerUnit);
+        Ar << Units;
+        *Component = static_cast<T>(Units) * DegreesPerUnit;
+    }
+    return Ar;
+}
 template <class T>
 FArchive& operator<<(FArchive& Ar, TRotator<T>& R) {
+    if (Ar.GetGame() < EGame::GAME_UE4_0)
+        return SerializeLegacyRotator(Ar, R);
     return SerializeReals(Ar, R.Pitch, R.Yaw, R.Roll);
 }
 template <class T>

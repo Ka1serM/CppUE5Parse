@@ -15,4 +15,10 @@ AStaticMeshActor::AStaticMeshActor(const FObjectInitializer& ObjectInitializer) 
     bCanBeInCluster = ObjectInitializer.GetClass() == StaticClass();
 }
 
+USceneComponent* AStaticMeshActor::GetLegacyRootComponent(const TArray<USceneComponent*>& LegacyComponents) const {
+    if (StaticMeshComponent == nullptr || !StaticMeshComponent->HasAnyFlags(RF_WasLoaded))
+        return Super::GetLegacyRootComponent(LegacyComponents);
+    return StaticMeshComponent;
+}
+
 }

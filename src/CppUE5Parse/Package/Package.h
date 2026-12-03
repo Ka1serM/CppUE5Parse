@@ -29,6 +29,7 @@ struct PackageExport {
     std::int32_t superIndex = 0;
     std::int32_t templateIndex = 0;
     std::uint32_t objectFlags = 0;
+    std::uint64_t legacyObjectFlags = 0;
     std::uint64_t serialSize = 0;
     std::uint64_t dataOffset = 0;
     std::uint64_t cookedOffset = 0;

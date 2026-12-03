@@ -9,7 +9,53 @@
 
 namespace ue5parse::runtime {
 
+namespace {
+
+void SkipArray(FArchive& Ar, int32 ElementSize) {
+    Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(ElementSize)) * ElementSize);
+}
+
+FArchive& SerializeLegacyLODInfo(FArchive& Ar, FStaticMeshComponentLODInfo& Info) {
+    using V3 = EUnrealEngineObjectUE3Version;
+    constexpr int32 PackageIndexSize = 4;
+    constexpr int32 LegacyVectorSize = 12;
+    //! A UE3 FPaintedVertex: an FVector position, an FPackedNormal and an FColor.
+    constexpr int32 LegacyPaintedVertexSize = 20;
+    SkipArray(Ar, PackageIndexSize);
+    SkipArray(Ar, PackageIndexSize);
+    FLightMapRef LightMap;
+    Ar << LightMap;
+    if (Ar.UEVer() >= V3::OVERWRITE_VERTEX_COLORS_MEM_OPTIMIZED) {
+        uint8 bLoadVertexColorData = 0;
+        Ar << bLoadVertexColorData;
+        if (bLoadVertexColorData == 1) {
+            Info.OverrideVertexColors = std::make_shared<FColorVertexBuffer>();
+            Info.OverrideVertexColors->Serialize(Ar);
+        }
+    } else if (Ar.UEVer() >= V3::MESH_PAINT_SYSTEM_ENUM) {
+        TArray<FColor> Colors;
+        Ar << Colors;
+        Info.OverrideVertexColors = std::make_shared<FColorVertexBuffer>();
+        Info.OverrideVertexColors->Init(std::move(Colors));
+    }
+    if (Ar.UEVer() < V3::PRESERVE_SMC_VERT_COLORS)
+        return Ar;
+    if (Ar.UEVer() < V3::STATIC_MESH_SOURCE_DATA_COPY) {
+        //! Dishonored ends the LOD info before the vertex color positions.
+        if (Ar.GetGame() == EGame::GAME_Dishonored)
+            return Ar;
+        SkipArray(Ar, LegacyVectorSize);
+    }
+    if (!Ar.IsFilterEditorOnly())
+        SkipArray(Ar, LegacyPaintedVertexSize);
+    return Ar;
+}
+
+}
+
 FArchive& operator<<(FArchive& Ar, FStaticMeshComponentLODInfo& Info) {
+    if (Ar.GetGame() < EGame::GAME_UE4_0)
+        return SerializeLegacyLODInfo(Ar, Info);
     constexpr uint8 OverrideColorsStripFlag = 1;
     FStripDataFlags StripFlags(Ar);
     const bool bLegacyMapBuildData =
@@ -40,8 +86,13 @@ FArchive& operator<<(FArchive& Ar, FStaticMeshComponentLODInfo& Info) {
 
 namespace {
 
-void SkipArray(FArchive& Ar, int32 ElementSize) {
-    Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(ElementSize)) * ElementSize);
+void SerializeLegacyVertexPositionVersion(FArchive& Ar) {
+    using V3 = EUnrealEngineObjectUE3Version;
+    //! Dishonored ends the component after its LOD data.
+    if (Ar.GetGame() == EGame::GAME_Dishonored)
+        return;
+    if (Ar.UEVer() >= V3::PRESERVE_SMC_VERT_COLORS && Ar.UEVer() < V3::DEPRECATE_DOUBLY_SERIALISED_SMC)
+        Ar.SkipBytes(sizeof(int32));
 }
 
 //! Suicide Squad stores a list of bit arrays after the LOD data.
@@ -76,6 +127,10 @@ void UStaticMeshComponent::Serialize(FArchive& Ar) {
     if (Ar.GetGame() == EGame::GAME_WorldofJadeDynasty)
         Ar.SkipBytes(12);
     Ar << LODData;
+    if (Ar.GetGame() < EGame::GAME_UE4_0) {
+        SerializeLegacyVertexPositionVersion(Ar);
+        return;
+    }
     if (Ar.GetGame() == EGame::GAME_SuicideSquad)
         SkipSuicideSquadData(Ar);
     if (!Ar.CustomVerAtLeast(FFortniteMainBranchObjectVersion::GUID, FFortniteMainBranchObjectVersion::MeshPaintTextureUsesEditorOnly, EGame::GAME_UE5_5))

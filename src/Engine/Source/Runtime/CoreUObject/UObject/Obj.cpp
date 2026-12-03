@@ -1,7 +1,9 @@
+#include "CppUE5Parse/Package/Package.h"
 #include "CppUE5Parse/Provider/FileProvider.h"
 #include "Engine/Source/Runtime/Core/Serialization/Archive.h"
 #include "Engine/Source/Runtime/CoreUObject/CoreUObjectPrivate.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/Class.h"
+#include "Engine/Source/Runtime/CoreUObject/UObject/Component.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/LinkerLoad.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/Stack.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/UObjectGlobals.h"
@@ -183,16 +185,30 @@ void SerializeLegacyStateFrame(FArchive& Ar) {
         Ar.SkipBytes(sizeof(int32));
 }
 
+//! UE3 RF_HasStack: the export has a state frame, the execution stack of an object with state code.
+constexpr uint64 RF_LegacyHasStack = 0x0000000002000000;
+
+bool HasLegacyStateFrame(const UObject& Object) {
+    const FLinkerLoad* Linker = Object.GetLinker();
+    if (Linker == nullptr || Object.GetLinkerIndex() == INDEX_NONE)
+        return false;
+    return (Linker->GetPackage().getExport(static_cast<std::size_t>(Object.GetLinkerIndex())).legacyObjectFlags & RF_LegacyHasStack) != 0;
+}
+
+bool IsLegacyComponent(const UObject& Object) {
+    const UClass* ActorComponentClass = FindNativeClass(FName("ActorComponent"));
+    return Object.IsA(UComponent::StaticClass()) || (ActorComponentClass != nullptr && Object.IsA(ActorComponentClass));
+}
+
 //! UE3 writes the state frame, the template of a component and the net index before the tagged properties.
 void SerializeLegacyObjectHeader(const UObject& Object, FArchive& Ar) {
     using V3 = EUnrealEngineObjectUE3Version;
     const FPackageFileVersion Version = Ar.UEVer();
     if (Version < V3::Release40)
         Ar.SkipBytes(2 * sizeof(int32));
-    if (Version < V3::Release47)
+    if (Version < V3::Release47 || HasLegacyStateFrame(Object))
         SerializeLegacyStateFrame(Ar);
-    const UClass* ComponentClass = FindNativeClass(FName("ActorComponent"));
-    if (Version >= V3::REMOVE_SIZE_VJOINTPOS && ComponentClass != nullptr && Object.IsA(ComponentClass)) {
+    if (Version >= V3::REMOVE_SIZE_VJOINTPOS && IsLegacyComponent(Object)) {
         Ar.SkipBytes(sizeof(int32));
         if (Version < V3::FIXED_COMPONENT_TEMPLATES) {
             FName TemplateName;

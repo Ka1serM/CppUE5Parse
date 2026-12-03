@@ -140,7 +140,11 @@ void ULevel::Serialize(FArchive& Ar) {
         Actors.Add(Cast<AActor>(Actor));
     }
     Ar << URL;
-    Ar << Model << ModelComponents << LevelScriptActor;
+    Ar << Model << ModelComponents;
+    //! UE3 has the game sequences after the model components, and its later data has no reader in CUE4Parse.
+    if (Ar.GetGame() < EGame::GAME_UE4_0)
+        return;
+    Ar << LevelScriptActor;
     if (!Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::RemovedTextureStreamingLevelData, EGame::GAME_UE4_13))
         SerializeLegacyTextureStreaming(Ar);
     Ar << NavListStart << NavListEnd;

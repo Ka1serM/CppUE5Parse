@@ -21,6 +21,9 @@ std::string_view guessSetInnerType(EGame game, std::string_view propertyName);
 //! The struct of a set of structs whose tag names no struct, or empty.
 std::string_view guessSetStructType(EGame game, std::string_view propertyName);
 
+//! A UE3 array tag names no inner type; these UE3 arrays hold object references.
+bool isLegacyObjectArray(std::string_view propertyName);
+
 //! The struct of an array of structs before INNER_ARRAY_TAG_INFO, or empty.
 std::string_view guessArrayStructType(EGame game, std::string_view propertyName, int elementSize);
 

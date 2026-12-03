@@ -530,10 +530,12 @@ Result<void> readExportsUE3(ByteReader& reader, const UE3Summary& summary, EGame
         entry.name = readName(reader, header.names);
         if (version >= V3::AddedArcheType)
             reader.skip(sizeof(std::int32_t));
-        if (version >= V3::Use64BitFlag)
-            reader.skip(sizeof(std::uint64_t));
-        else
+        if (version >= V3::Use64BitFlag) {
+            entry.legacyObjectFlags = reader.read<std::uint64_t>();
+        } else {
             entry.objectFlags = reader.read<std::uint32_t>();
+            entry.legacyObjectFlags = entry.objectFlags;
+        }
         std::int32_t serialSize = reader.read<std::int32_t>();
         std::int64_t serialOffset = 0;
         if (hasRocketLeagueWideOffsets(game, summary.licensee))

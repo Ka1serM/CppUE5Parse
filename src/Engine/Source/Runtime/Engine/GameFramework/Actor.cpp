@@ -3,6 +3,7 @@
 #include "Engine/Source/Runtime/Core/UObject/DevObjectVersion.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/Class.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/UObjectHash.h"
+#include "Engine/Source/Runtime/CoreUObject/UObject/UnknownProperties.h"
 #include "Engine/Source/Runtime/Engine/Camera/CameraComponent.h"
 #include "Engine/Source/Runtime/Engine/Components/SceneComponent.h"
 #include "Engine/Source/Runtime/Engine/Engine/Level.h"
@@ -10,6 +11,16 @@
 #include "Engine/Source/Runtime/Engine/GameFramework/Pawn.h"
 
 namespace ue5parse::runtime {
+
+namespace {
+
+void SetLegacyRelativeTransform(USceneComponent& Component, const FTransform& Transform) {
+    Component.SetRelativeLocation_Direct(Transform.GetLocation());
+    Component.SetRelativeRotation_Direct(Transform.Rotator());
+    Component.SetRelativeScale3D_Direct(Transform.GetScale3D());
+}
+
+}
 
 AActor::AActor(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer) {
     PrimaryActorTick.TickGroup = TG_PrePhysics;
@@ -29,6 +40,10 @@ void AActor::Serialize(FArchive& Ar) {
     Super::Serialize(Ar);
     if (Ar.IsError())
         return;
+    if (Ar.GetGame() < EGame::GAME_UE4_0) {
+        SerializeLegacyComponents(Ar);
+        return;
+    }
     if (Ar.GetGame() == EGame::GAME_WorldofJadeDynasty)
         Ar.SkipBytes(24);
     if (Ar.CustomVerAtLeast(FUE5SpecialProjectStreamObjectVersion::GUID, FUE5SpecialProjectStreamObjectVersion::SerializeActorLabelInCookedBuilds,
@@ -44,6 +59,45 @@ void AActor::Serialize(FArchive& Ar) {
     }
 }
 
+//! UE3 LocalToWorld of an actor: FTranslationMatrix(-PrePivot) * FScaleMatrix(DrawScale * DrawScale3D) * FRotationMatrix(Rotation) * FTranslationMatrix(Location).
+FTransform AActor::GetLegacyActorTransform(FArchive& Ar) const {
+    const FRotator Rotation = GetLoadedStructPropertyValue(Ar, this, FName("Rotation"), FRotator::ZeroRotator);
+    const FVector DrawScale3D = GetLoadedStructPropertyValue(Ar, this, FName("DrawScale3D"), FVector(1, 1, 1));
+    const FVector Scale3D = DrawScale3D * GetLoadedFloatPropertyValue(Ar, this, FName("DrawScale"), 1.0f);
+    const FVector PrePivot = GetLoadedStructPropertyValue(Ar, this, FName("PrePivot"), FVector::ZeroVector);
+    const FVector Location = GetLoadedStructPropertyValue(Ar, this, FName("Location"), FVector::ZeroVector);
+    return FTransform(Rotation, Location - FTransform(Rotation, FVector::ZeroVector, Scale3D).TransformVector(PrePivot), Scale3D);
+}
+
+USceneComponent* AActor::GetLegacyRootComponent(const TArray<USceneComponent*>& LegacyComponents) const {
+    return LegacyComponents.Num() > 0 ? LegacyComponents[0] : RootComponent.Get();
+}
+
+//! A UE3 actor keeps its transform itself and lists its components in Components; a UE5 actor keeps its transform in its root component.
+void AActor::SerializeLegacyComponents(FArchive& Ar) {
+    TArray<USceneComponent*> LegacyComponents;
+    for (UObject* Object : GetLoadedObjectArrayPropertyValue(Ar, this, FName("Components")))
+        if (auto* Component = Cast<USceneComponent>(Object); Component != nullptr && Component->GetOuter() == this)
+            LegacyComponents.AddUnique(Component);
+    USceneComponent* Root = GetLegacyRootComponent(LegacyComponents);
+    if (Root == nullptr)
+        return;
+    const FTransform RootTransform = Root->GetRelativeTransform();
+    for (USceneComponent* Component : LegacyComponents) {
+        if (Component == Root || Component->GetAttachParent() != nullptr)
+            continue;
+        SetLegacyRelativeTransform(*Component, Component->GetRelativeTransform().GetRelativeTransform(RootTransform));
+        Component->SetupAttachment(Root);
+    }
+    SetLegacyRelativeTransform(*Root, RootTransform * GetLegacyActorTransform(Ar));
+    //! A default subobject that the UE5 constructor made as the root has no UE3 counterpart, because UE3 names component instances apart from their templates.
+    if (RootComponent != nullptr && RootComponent != Root && !RootComponent->HasAnyFlags(RF_WasLoaded)) {
+        RemoveOwnedComponent(RootComponent);
+        RootComponent->MarkAsGarbage();
+    }
+    RootComponent = Root;
+}
+
 bool AActor::GetSerializedActorGuids(FGuid& OutActorGuid, FGuid& OutInstanceGuid) const {
     if (!bHasSerializedActorGuids)
         return false;
@@ -57,7 +111,7 @@ void AActor::PostLoad() {
     TArray<UObject*> Subobjects;
     GetObjectsWithOuter(this, Subobjects, false);
     for (UObject* Subobject : Subobjects)
-        if (UActorComponent* Component = Cast<UActorComponent>(Subobject))
+        if (UActorComponent* Component = Cast<UActorComponent>(Subobject); Component != nullptr && !Component->IsGarbage())
             AddOwnedComponent(Component);
 }
 

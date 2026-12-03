@@ -144,8 +144,24 @@ FProperty* NewProperty(FName Name, const FPropertyTypeName& Type, FFieldVariant 
     return nullptr;
 }
 
+FPropertyTypeName GetLegacyArrayTypeName(FArchive& Ar, const FPropertyTag& Tag) {
+    if (!isLegacyObjectArray(Tag.Name.getText()))
+        return Tag.TypeName;
+    const int64 Start = Ar.Tell();
+    const int32 Count = Ar.ReadCount(0);
+    Ar.Seek(Start);
+    if (Ar.IsError() || Tag.Size != static_cast<int32>(sizeof(int32)) * (Count + 1))
+        return Tag.TypeName;
+    FPropertyTypeName TypeName;
+    TypeName.AddNode(NAME_ArrayProperty, 1);
+    TypeName.AddNode(NAME_ObjectProperty, 0);
+    return TypeName;
+}
+
 //! Before the complete type names, an array tag names only StructProperty; its data starts with the inner tag that names the struct.
 FPropertyTypeName GetTypeName(FArchive& Ar, const FPropertyTag& Tag) {
+    if (Tag.Type == NAME_ArrayProperty && Ar.GetGame() < EGame::GAME_UE4_0 && Tag.TypeName.GetParameterName(0).isNone())
+        return GetLegacyArrayTypeName(Ar, Tag);
     if (Tag.Type != NAME_ArrayProperty || Tag.TypeName.GetParameterName(0) != NAME_StructProperty || !Tag.TypeName.GetParameter(0).GetParameterName(0).isNone())
         return Tag.TypeName;
     const bool bInnerTag = FArrayProperty::HasInnerTag(Ar);
@@ -285,6 +301,31 @@ UObject* GetLoadedObjectPropertyValue(FArchive& Ar, const UObject* Object, FName
     const FLoadedPropertyValue Found = FindLoadedPropertyValue(Ar, Object->GetClass(), Object, Name);
     const FObjectPropertyBase* Reference = CastField<FObjectPropertyBase>(Found.Property);
     return Reference == nullptr ? nullptr : Reference->GetObjectPropertyValue(Found.Value);
+}
+
+TArray<UObject*> GetLoadedObjectArrayPropertyValue(FArchive& Ar, const UObject* Object, FName Name) {
+    TArray<UObject*> Objects;
+    const FLoadedPropertyValue Found = FindLoadedPropertyValue(Ar, Object->GetClass(), Object, Name);
+    const FArrayProperty* Array = CastField<FArrayProperty>(Found.Property);
+    const FObjectPropertyBase* Reference = Array != nullptr ? CastField<FObjectPropertyBase>(Array->Inner) : nullptr;
+    if (Reference == nullptr)
+        return Objects;
+    FScriptArrayHelper Helper(Array, Found.Value);
+    for (int32 Index = 0; Index < Helper.Num(); Index++)
+        Objects.Add(Reference->GetObjectPropertyValue(Helper.GetRawPtr(Index)));
+    return Objects;
+}
+
+float GetLoadedFloatPropertyValue(FArchive& Ar, const UObject* Object, FName Name, float Default) {
+    const FLoadedPropertyValue Found = FindLoadedPropertyValue(Ar, Object->GetClass(), Object, Name);
+    const FFloatProperty* Float = CastField<FFloatProperty>(Found.Property);
+    return Float == nullptr ? Default : Float->GetPropertyValue(Found.Value);
+}
+
+const void* FindLoadedStructPropertyValue(FArchive& Ar, const UObject* Object, FName Name, const UScriptStruct* Struct) {
+    const FLoadedPropertyValue Found = FindLoadedPropertyValue(Ar, Object->GetClass(), Object, Name);
+    const FStructProperty* StructProperty = CastField<FStructProperty>(Found.Property);
+    return StructProperty != nullptr && StructProperty->Struct == Struct ? Found.Value : nullptr;
 }
 
 void KeepUnknownProperty(FArchive& Ar, const FPropertyTag& Tag, void* Container) {
