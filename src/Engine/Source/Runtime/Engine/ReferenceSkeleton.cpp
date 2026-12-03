@@ -43,6 +43,31 @@ FArchive& operator<<(FArchive& Ar, FReferenceSkeleton& F) {
     return Ar;
 }
 
+void FReferenceSkeleton::SerializeUE3(FArchive& Ar) {
+    const int32 Count = Ar.ReadCount(48);
+    Empty();
+    RawRefBoneInfo.Reserve(Count);
+    RawRefBonePose.Reserve(Count);
+    for (int32 BoneIndex = 0; BoneIndex < Count && !Ar.IsError(); BoneIndex++) {
+        FName Name;
+        uint32 Flags = 0;
+        FQuat4f Orientation;
+        FVector3f Position;
+        int32 NumChildren = 0;
+        int32 ParentIndex = INDEX_NONE;
+        Ar << Name << Flags << Orientation << Position << NumChildren << ParentIndex;
+        if (Ar.UEVer() >= EUnrealEngineObjectUE3Version::SKELMESH_DRAWSKELTREEMANAGER)
+            Ar.SkipBytes(sizeof(FColor));
+        //! UE3 makes the root bone its own parent.
+        RawRefBoneInfo.Add(FMeshBoneInfo(Name, BoneIndex == 0 ? INDEX_NONE : ParentIndex));
+        RawRefBonePose.Add(FTransform(FQuat(Orientation), FVector(Position)));
+    }
+    RebuildNameToIndexMap();
+    FinalRefBoneInfo = RawRefBoneInfo;
+    FinalRefBonePose = RawRefBonePose;
+    FinalNameToIndexMap = RawNameToIndexMap;
+}
+
 void FReferenceSkeleton::Empty() {
     RawRefBoneInfo.Empty();
     RawRefBonePose.Empty();
