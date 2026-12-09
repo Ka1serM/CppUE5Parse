@@ -36,6 +36,17 @@ thread_local FBlueprintContextTracker GContextTracker;
 
 FScriptExceptionHandler GScriptExceptionHandler = nullptr;
 
+//! Game bytecode has no struct constant value for a native member that the game's struct lacks.
+bool IsInGameSchema(const FProperty* Property) {
+    const TArray<UStruct::FUnversionedSlot>& Slots = Property->GetOwnerStruct()->OwnUnversionedSlots;
+    if (Slots.Num() == 0)
+        return true;
+    for (const UStruct::FUnversionedSlot& Slot : Slots)
+        if (Slot.Property == Property)
+            return true;
+    return false;
+}
+
 class FFrameAllocator {
 public:
     struct FMark {
@@ -1304,7 +1315,7 @@ DEFINE_FUNCTION(UObject::execStructConst) {
         return;
     }
     for (FProperty* StructProp = ScriptStruct->PropertyLink; StructProp; StructProp = StructProp->PropertyLinkNext) {
-        if (StructProp->PropertyFlags & (CPF_Transient | CPF_EditorOnly))
+        if (StructProp->PropertyFlags & (CPF_Transient | CPF_EditorOnly) || !IsInGameSchema(StructProp))
             continue;
         for (int32 ArrayIter = 0; ArrayIter < StructProp->ArrayDim; ++ArrayIter)
             Stack.Step(Stack.Object, StructProp->ContainerPtrToValuePtr<uint8>(RESULT_PARAM, ArrayIter));
