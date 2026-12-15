@@ -10,12 +10,13 @@ namespace ue5parse::runtime {
 
 namespace {
 
-constexpr std::array<std::string_view, 6> RecordTypes = {"CertificationLevel", "GameMusicOverride", "RuntimeFoliageType", "RuntimeFoliageSpawnDef", "TestData", "Toast"};
+constexpr std::array<std::string_view, 6> RecordTypes = {"CertificationLevel",     "GameMusicOverride", "RuntimeFoliageType",
+                                                         "RuntimeFoliageSpawnDef", "TestData",          "Toast"};
 
-constexpr std::array<std::string_view, 16> PlainTypes = {"DestinySystem",       "EquipableComponent",  "FishingSizeData",   "InteractableStateTreeDef",
-                                                         "InteractionStateDef", "DialogueTable",       "DialogueNode",      "DialogueRoot",
-                                                         "GlobalKillVolumeList", "KillVolumeDef",      "WarPhaseRecordV2",  "WarRecordV2",
-                                                         "NCSRemapCache",       "NarrativeQuestV2",    "NarrativeObjectiveV2", "ParticipationNameRegistry"};
+constexpr std::array<std::string_view, 16> PlainTypes = {"DestinySystem",        "EquipableComponent", "FishingSizeData",      "InteractableStateTreeDef",
+                                                         "InteractionStateDef",  "DialogueTable",      "DialogueNode",         "DialogueRoot",
+                                                         "GlobalKillVolumeList", "KillVolumeDef",      "WarPhaseRecordV2",     "WarRecordV2",
+                                                         "NCSRemapCache",        "NarrativeQuestV2",   "NarrativeObjectiveV2", "ParticipationNameRegistry"};
 
 constexpr std::array<std::string_view, 4> Aligned16Types = {"CraftingStationVisualDefRecordBase", "PathingRouteRecordBase", "StoryArcPhaseRecordBase",
                                                             "SurveyPylonVisualDefRecordBase"};
@@ -111,7 +112,7 @@ bool FAoCDBCReader::TryReadChunk(int32 Index, FString& Category, TArray<FAoCFile
     if (!Chunks.IsValidIndex(Index))
         return false;
     const FAoCDataChunk& Chunk = Chunks[Index];
-    const auto* Type = std::ranges::lower_bound(AoCChunkTypes, Chunk.Hash, {}, &FAoCChunkType::Hash);
+    const auto Type = std::ranges::lower_bound(AoCChunkTypes, Chunk.Hash, {}, &FAoCChunkType::Hash);
     if (Type == AoCChunkTypes.end() || Type->Hash != Chunk.Hash)
         return false;
     Category = FString(Type->Name);
