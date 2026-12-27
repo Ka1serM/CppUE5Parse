@@ -110,8 +110,7 @@ struct FFloatRange {
     FFloatRangeBound LowerBound;
     FFloatRangeBound UpperBound;
     FFloatRange() = default;
-    FFloatRange(const float Lower, const float Upper)
-        : LowerBound{ERangeBoundTypes::Inclusive, Lower}, UpperBound{ERangeBoundTypes::Exclusive, Upper} {}
+    FFloatRange(const float Lower, const float Upper) : LowerBound{ERangeBoundTypes::Inclusive, Lower}, UpperBound{ERangeBoundTypes::Exclusive, Upper} {}
 };
 
 struct FPerPlatformInt {
@@ -122,6 +121,7 @@ struct FPerPlatformFloat {
     float Default = 0;
     float GetValue() const { return Default; }
 };
+FArchive& operator<<(FArchive& Ar, FPerPlatformFloat& Value);
 struct FPerPlatformBool {
     bool Default = false;
     bool GetValue() const { return Default; }

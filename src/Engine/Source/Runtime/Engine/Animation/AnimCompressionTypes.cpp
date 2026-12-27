@@ -55,6 +55,9 @@ void FUECompressedAnimData::Bind(std::span<const std::byte> BulkData) {
 void FCompressedAnimSequence::SerializeCompressedData(FArchive& Ar, UAnimBoneCompressionSettings* BoneCompressionSettings,
                                                       UAnimCurveCompressionSettings* CurveCompressionSettings) {
     Ar << CompressedRawDataSize;
+    //! New Delta Force Mobile cooks write a marker of -2 before the size.
+    if (Ar.GetGame() == EGame::GAME_DeltaForceMobile && CompressedRawDataSize < 0)
+        Ar << CompressedRawDataSize;
     SerializeTrackToSkeletonMapTable(Ar);
     const int32 CurveCount = Ar.ReadCount(8);
     IndexedCurveNames.SetNum(CurveCount);
@@ -70,6 +73,10 @@ void FCompressedAnimSequence::SerializeCompressedData(FArchive& Ar, UAnimBoneCom
         return;
 
     BoneCompressionCodec = BoneCompressionSettings ? BoneCompressionSettings->GetCodec(BoneCodecDDCHandle) : nullptr;
+    //! Delta Force Mobile names a second ACL codec that its settings do not list.
+    if (BoneCompressionCodec == nullptr && BoneCompressionSettings != nullptr && Ar.GetGame() == EGame::GAME_DeltaForceMobile
+        && BoneCodecDDCHandle.Equals("AnimBoneCompressionCodec_ACLCustom_1"))
+        BoneCompressionCodec = BoneCompressionSettings->GetCodec("AnimBoneCompressionCodec_ACLCustom_0");
     if (BoneCompressionCodec != nullptr)
         CompressedDataStructure = BoneCompressionCodec->AllocateAnimData();
     if (CompressedDataStructure != nullptr) {

@@ -139,6 +139,8 @@ ue5parse_add_module(DataflowEngine REFLECTED PACKAGE DataflowEngine DIRS ${runti
 ue5parse_add_module(GeometryCollectionEngine REFLECTED DIRS ${runtime}/Experimental/GeometryCollectionEngine
     DEPENDS CppUE5Parse::Chaos CppUE5Parse::ChaosSolverEngine CppUE5Parse::DataflowEngine)
 ue5parse_add_module(ISMPool REFLECTED DIRS ${runtime}/Experimental/ISMPool DEPENDS CppUE5Parse::Engine)
+ue5parse_add_module(FastGeoStreaming REFLECTED DIRS ${plugins}/Experimental/FastGeoStreaming/Source/FastGeoStreaming DEPENDS CppUE5Parse::Engine)
+ue5parse_add_module(RelativeBodyAnimInfo REFLECTED DIRS ${plugins}/Experimental/Animation/RelativeIKOp/Source/RelativeBodyAnimInfo DEPENDS CppUE5Parse::Engine)
 ue5parse_add_module(ChaosCaching REFLECTED DIRS ${plugins}/Experimental/ChaosCaching/Source/ChaosCaching DEPENDS CppUE5Parse::Engine)
 ue5parse_add_module(DataflowEnginePlugin REFLECTED DIRS ${plugins}/Experimental/Dataflow/Source/DataflowEnginePlugin DEPENDS CppUE5Parse::Engine)
 ue5parse_add_module(HairStrandsCore REFLECTED DIRS ${plugins}/Runtime/HairStrands/Source/HairStrandsCore
@@ -156,7 +158,8 @@ ue5parse_add_module(GeometryCore DIRS ${runtime}/GeometryCore DEPENDS CppUE5Pars
 ue5parse_add_module(GeometryFramework REFLECTED DIRS ${runtime}/GeometryFramework DEPENDS CppUE5Parse::Engine CppUE5Parse::GeometryCore)
 file(GLOB game_type_dirs LIST_DIRECTORIES true RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS GameTypes/*)
 list(FILTER game_type_dirs EXCLUDE REGEX "/\\.")
-ue5parse_add_module(GameTypes REFLECTED DIRS ${game_type_dirs} DEPENDS CppUE5Parse::Engine CppUE5Parse::Foliage CppUE5Parse::JsonUtilities)
+ue5parse_add_module(GameTypes REFLECTED DIRS ${game_type_dirs} DEPENDS CppUE5Parse::Engine CppUE5Parse::Foliage CppUE5Parse::JsonUtilities
+    CppUE5Parse::FastGeoStreaming)
 file(GLOB TextureConversionSources CONFIGURE_DEPENDS Conversion/Textures/*.cpp)
 add_library(CppUE5Parse_TextureConversion STATIC ${TextureConversionSources})
 add_library(CppUE5Parse::TextureConversion ALIAS CppUE5Parse_TextureConversion)

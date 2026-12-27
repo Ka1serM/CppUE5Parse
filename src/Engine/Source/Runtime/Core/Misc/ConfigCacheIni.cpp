@@ -41,18 +41,15 @@ std::string ParseValue(std::string_view Value) {
     return Unquoted;
 }
 
-std::string FindProjectName(const FileSystem& Files) {
+//! A project always has this file, but a package set can come without the .uproject file or without a project.
+std::string FindProjectName(const FileSystem& Files, std::string_view DefaultIniPath) {
     std::array<char, 1024> Buffer;
     for (const FileEntry& File : Files.getFiles()) {
         const std::string_view Path = Files.writePath(File, Buffer);
         const std::size_t Slash = Path.find('/');
-        if (Slash == std::string_view::npos || Path.find('/', Slash + 1) != std::string_view::npos)
-            continue;
-        const std::string_view Folder = Path.substr(0, Slash);
-        if (Path.substr(Slash + 1) == std::string(Folder) + ".uproject")
-            return std::string(Folder);
+        if (Slash != std::string_view::npos && Path.substr(Slash) == DefaultIniPath)
+            return std::string(Path.substr(0, Slash));
     }
-    UE5PARSE_CHECK(false);
     return {};
 }
 
@@ -67,16 +64,19 @@ void CombineIniFile(FConfigFile& Config, const FileProvider& Provider, const std
 std::unique_ptr<FConfigFile> LoadGlobalIniFile(const FileProvider& Provider, std::string_view BaseIniName) {
     //! The game runs on Windows, so its Windows platform layers apply.
     constexpr std::string_view Platform = "Windows";
-    const std::string Project = FindProjectName(Provider.getFiles());
     const std::string Name(BaseIniName);
+    const std::string DefaultIniPath = "/Config/Default" + Name + ".ini";
+    const std::string Project = FindProjectName(Provider.getFiles(), DefaultIniPath);
     const std::string PlatformName = std::string(Platform) + "/" + std::string(Platform) + Name;
     auto Config = std::make_unique<FConfigFile>();
     CombineIniFile(*Config, Provider, "Engine/Config/Base.ini");
     CombineIniFile(*Config, Provider, "Engine/Config/Base" + Name + ".ini");
     CombineIniFile(*Config, Provider, "Engine/Config/" + std::string(Platform) + "/Base" + std::string(Platform) + Name + ".ini");
-    CombineIniFile(*Config, Provider, Project + "/Config/Default" + Name + ".ini");
+    if (!Project.empty())
+        CombineIniFile(*Config, Provider, Project + DefaultIniPath);
     CombineIniFile(*Config, Provider, "Engine/Config/" + PlatformName + ".ini");
-    CombineIniFile(*Config, Provider, Project + "/Config/" + PlatformName + ".ini");
+    if (!Project.empty())
+        CombineIniFile(*Config, Provider, Project + "/Config/" + PlatformName + ".ini");
     return Config;
 }
 
@@ -155,6 +155,11 @@ const FConfigFile& GetEngineIni() {
         LoadedProvider = &Provider;
     }
     return *EngineIni;
+}
+
+bool IsConsoleVariableEnabled(std::string_view Name) {
+    FString Value;
+    return GetEngineIni().GetString("ConsoleVariables", Name, Value) && Value == FString("1");
 }
 
 }

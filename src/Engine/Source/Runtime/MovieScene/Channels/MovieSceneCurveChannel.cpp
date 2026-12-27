@@ -54,7 +54,7 @@ bool SerializeChannel(FArchive& Ar, TChannel& Channel) {
     if (!SerializesChannelsCompletely(Ar) && !bShowCurve)
         return false;
     //! Delta Force saves its movie scene channels as tagged properties.
-    if (Ar.GetGame() == EGame::GAME_DeltaForce)
+    if (isDeltaForce(Ar.GetGame()))
         return false;
     Ar << Channel.PreInfinityExtrap << Channel.PostInfinityExtrap;
     SerializeBulkArray(Ar, Channel.Times);

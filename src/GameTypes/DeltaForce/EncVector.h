@@ -14,7 +14,7 @@ struct FEncVector {
     FVector3f Value;
 
     bool Serialize(FArchive& Ar) {
-        if (Ar.GetGame() != EGame::GAME_DeltaForce)
+        if (!isDeltaForce(Ar.GetGame()))
             return false;
         Ar << Value;
         return true;

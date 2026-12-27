@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 #include <mbedtls/aes.h>
@@ -6,27 +7,27 @@
 
 #include "CppUE5Parse/Crypto/Decryptor.h"
 #include "CppUE5Parse/GameTypes/ApexLegendsMobile/ApexLegendsMobileAes.h"
-#include "CppUE5Parse/GameTypes/MarvelRivals/MarvelRivalsAes.h"
-#include "CppUE5Parse/GameTypes/Undawn/UndawnAes.h"
-#include "CppUE5Parse/GameTypes/PaxDei/PaxDeiAes.h"
-#include "CppUE5Parse/GameTypes/Rennsport/RennsportAes.h"
+#include "CppUE5Parse/GameTypes/ArenaBreakoutInfinite/ArenaBreakoutInfiniteAes.h"
+#include "CppUE5Parse/GameTypes/AssaultFireFuture/AssaultFireFutureAes.h"
+#include "CppUE5Parse/GameTypes/ChasingKaleidoRIDER/CKREncryption.h"
+#include "CppUE5Parse/GameTypes/Embark/EmbarkAes.h"
 #include "CppUE5Parse/GameTypes/FreeStyleRebound/FreeStyleReboundAes.h"
 #include "CppUE5Parse/GameTypes/FunkoFusion/FunkoFusionAes.h"
-#include "CppUE5Parse/GameTypes/TonyHawkProSkater12/TonyHawkProSkater12Aes.h"
-#include "CppUE5Parse/GameTypes/Spectre/SpectreAes.h"
-#include "CppUE5Parse/GameTypes/Splitgate2/Splitgate2Aes.h"
-#include "CppUE5Parse/GameTypes/ChasingKaleidoRIDER/CKREncryption.h"
 #include "CppUE5Parse/GameTypes/GangstarMirageCity/GangstarMirageCityAes.h"
+#include "CppUE5Parse/GameTypes/MarvelRivals/MarvelRivalsAes.h"
 #include "CppUE5Parse/GameTypes/MindsEye/MindsEyeAes.h"
 #include "CppUE5Parse/GameTypes/MisaOnline/MisaOnlineAes.h"
 #include "CppUE5Parse/GameTypes/MonsterHunterOutlanders/MonsterHunterOutlandersAes.h"
-#include "CppUE5Parse/GameTypes/UnchartedWatersOrigin/UnchartedWatersOriginAes.h"
-#include "CppUE5Parse/GameTypes/AssaultFireFuture/AssaultFireFutureAes.h"
-#include "CppUE5Parse/GameTypes/Embark/EmbarkAes.h"
-#include "CppUE5Parse/GameTypes/ArenaBreakoutInfinite/ArenaBreakoutInfiniteAes.h"
+#include "CppUE5Parse/GameTypes/PaxDei/PaxDeiAes.h"
 #include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
+#include "CppUE5Parse/GameTypes/Rennsport/RennsportAes.h"
 #include "CppUE5Parse/GameTypes/RocoKingdomWorld/RocoKingdomWorldCrypto.h"
-#include "CppUE5Parse/GameTypes/SilverPalace/SilverPalaceAes.h"
+#include "CppUE5Parse/GameTypes/Spectre/SpectreAes.h"
+#include "CppUE5Parse/GameTypes/Splitgate2/Splitgate2Aes.h"
+#include "CppUE5Parse/GameTypes/Tencent/TencentRsa.h"
+#include "CppUE5Parse/GameTypes/TonyHawkProSkater12/TonyHawkProSkater12Aes.h"
+#include "CppUE5Parse/GameTypes/UnchartedWatersOrigin/UnchartedWatersOriginAes.h"
+#include "CppUE5Parse/GameTypes/Undawn/UndawnAes.h"
 
 namespace ue5parse {
 
@@ -105,7 +106,7 @@ bool hasGameDecryption(EGame game) {
     case EGame::GAME_MisaOnline:
     case EGame::GAME_GangstarMirageCity:
     case EGame::GAME_ChasingKaleidoRIDER:
-    case EGame::GAME_SilverPalace:
+    case EGame::GAME_DeltaForceMobile:
         return true;
     default:
         return false;
@@ -165,6 +166,20 @@ AesKey getSnowbreakKey(const AesKey& key, std::string_view archiveName) {
     mbedtls_aes_crypt_ecb(&context, MBEDTLS_AES_ENCRYPT, bytes + blockSize, bytes + blockSize);
     mbedtls_aes_free(&context);
     return derived;
+}
+
+//! Delta Force Mobile XORs the key with the SHA-1 of the key GUID text and the decrypted data with one byte of the SHA-1 of that key.
+void decryptDeltaForceMobile(const AesKey& key, const FGuid& guid, std::span<std::byte> data) {
+    std::array<char, 33> text{};
+    std::snprintf(text.data(), text.size(), "%08X%08X%08X%08X", guid.a, guid.b, guid.c, guid.d);
+    std::array<std::byte, tencentSha1Size> digest = hashTencentSha1(std::as_bytes(std::span(text)).first(32));
+    AesKey derived = key;
+    for (std::size_t i = 0; i < derived.size(); i++)
+        derived[i] ^= digest[i % digest.size()];
+    decryptAesEcb(derived, data);
+    std::byte mask = hashTencentSha1(derived)[10];
+    for (std::byte& value : data)
+        value ^= mask;
 }
 
 }
@@ -366,8 +381,8 @@ Result<void> AesDecryptor::decryptGame(const DecryptRequest& request, std::size_
     case EGame::GAME_ChasingKaleidoRIDER:
         decryptChasingKaleidoRider(data, keys[keyIndex], request.offset - request.ctrOffset, request.ctrOffset);
         return {};
-    case EGame::GAME_SilverPalace:
-        decryptSilverPalace(data, keys[keyIndex], request.archiveName);
+    case EGame::GAME_DeltaForceMobile:
+        decryptDeltaForceMobile(keys[keyIndex], request.keyGuid, data);
         return {};
     case EGame::GAME_GangstarMirageCity:
         aes();

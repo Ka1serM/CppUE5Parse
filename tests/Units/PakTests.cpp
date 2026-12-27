@@ -1,10 +1,11 @@
+#include <algorithm>
 #include <array>
 #include <cstdint>
-#include <utility>
 #include <cstring>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "CppUE5Parse/Crypto/Blake3.h"
@@ -13,6 +14,7 @@
 #include "CppUE5Parse/GameTypes/GangstarMirageCity/GangstarMirageCityAes.h"
 #include "CppUE5Parse/GameTypes/MarvelRivals/MarvelRivalsAes.h"
 #include "CppUE5Parse/GameTypes/SleeplessWilds/SleeplessWildsOodle.h"
+#include "CppUE5Parse/GameTypes/Tencent/TencentRsa.h"
 #include "CppUE5Parse/VFS/Pak.h"
 #include "Test.h"
 
@@ -217,20 +219,13 @@ struct Blake3Vector {
 
 //! Digests from the BLAKE3 package that CUE4Parse uses, for the input bytes i % 251.
 constexpr Blake3Vector blake3Vectors[] = {
-    {0, "AF1349B9F5F9A1A6A0404DEA36DCC9499BCB25C9ADC112B7CC9A93CAE41F3262"},
-    {1, "2D3ADEDFF11B61F14C886E35AFA036736DCD87A74D27B5C1510225D0F592E213"},
-    {63, "E9BC37A594DAAD83BE9470DF7F7B3798297C3D834CE80BA85D6E207627B7DB7B"},
-    {64, "4EED7141EA4A5CD4B788606BD23F46E212AF9CACEBACDC7D1F4C6DC7F2511B98"},
-    {65, "DE1E5FA0BE70DF6D2BE8FFFD0E99CEAA8EB6E8C93A63F2D8D1C30ECB6B263DEE"},
-    {1023, "10108970EEDA3EB932BAAC1428C7A2163B0E924C9A9E25B35BBA72B28F70BD11"},
-    {1024, "42214739F095A406F3FC83DEB889744AC00DF831C10DAA55189B5D121C855AF7"},
-    {1025, "D00278AE47EB27B34FAECF67B4FE263F82D5412916C1FFD97C8CB7FB814B8444"},
-    {2048, "E776B6028C7CD22A4D0BA182A8BF62205D2EF576467E838ED6F2529B85FBA24A"},
-    {2049, "5F4D72F40D7A5F82B15CA2B2E44B1DE3C2EF86C426C95C1AF0B6879522563030"},
-    {3072, "B98CB0FF3623BE03326B373DE6B9095218513E64F1EE2EDD2525C7AD1E5CFFD2"},
-    {3073, "7124B49501012F81CC7F11CA069EC9226CECB8A2C850CFE644E327D22D3E1CD3"},
-    {4097, "9B4052B38F1C5FC8B1F9FF7AC7B27CD242487B3D890D15C96A1C25B8AA0FB995"},
-    {8193, "BAB6C09CB8CE8CF459261398D2E7AEF35700BF488116CEB94A36D0F5F1B7BC3B"},
+    {0, "AF1349B9F5F9A1A6A0404DEA36DCC9499BCB25C9ADC112B7CC9A93CAE41F3262"},     {1, "2D3ADEDFF11B61F14C886E35AFA036736DCD87A74D27B5C1510225D0F592E213"},
+    {63, "E9BC37A594DAAD83BE9470DF7F7B3798297C3D834CE80BA85D6E207627B7DB7B"},    {64, "4EED7141EA4A5CD4B788606BD23F46E212AF9CACEBACDC7D1F4C6DC7F2511B98"},
+    {65, "DE1E5FA0BE70DF6D2BE8FFFD0E99CEAA8EB6E8C93A63F2D8D1C30ECB6B263DEE"},    {1023, "10108970EEDA3EB932BAAC1428C7A2163B0E924C9A9E25B35BBA72B28F70BD11"},
+    {1024, "42214739F095A406F3FC83DEB889744AC00DF831C10DAA55189B5D121C855AF7"},  {1025, "D00278AE47EB27B34FAECF67B4FE263F82D5412916C1FFD97C8CB7FB814B8444"},
+    {2048, "E776B6028C7CD22A4D0BA182A8BF62205D2EF576467E838ED6F2529B85FBA24A"},  {2049, "5F4D72F40D7A5F82B15CA2B2E44B1DE3C2EF86C426C95C1AF0B6879522563030"},
+    {3072, "B98CB0FF3623BE03326B373DE6B9095218513E64F1EE2EDD2525C7AD1E5CFFD2"},  {3073, "7124B49501012F81CC7F11CA069EC9226CECB8A2C850CFE644E327D22D3E1CD3"},
+    {4097, "9B4052B38F1C5FC8B1F9FF7AC7B27CD242487B3D890D15C96A1C25B8AA0FB995"},  {8193, "BAB6C09CB8CE8CF459261398D2E7AEF35700BF488116CEB94A36D0F5F1B7BC3B"},
     {31744, "62B6960E1A44BCC1EB1A611A8D6235B6B4B78F32E7ABC4FB4C6CDCCE94895C47"},
 };
 
@@ -300,9 +295,16 @@ TEST(centuryPwcDecryptMatchesReference) {
         block[i] = static_cast<std::byte>((i * 37 + 11) & 0xFF);
     ue5parse::decryptCenturyPwc(block);
     CHECK(std::memcmp(block.data(), expected, sizeof(expected)) == 0);
-    std::vector<std::byte> small(5, std::byte{0x11});
+    std::vector<std::byte> small(4, std::byte{0x11});
     ue5parse::decryptCenturyPwc(small);
     CHECK(small[0] == std::byte{0x11});
+    std::vector<std::byte> large(3000);
+    for (std::size_t i = 0; i < large.size(); i++)
+        large[i] = static_cast<std::byte>((i * 37 + 11) & 0xFF);
+    ue5parse::decryptCenturyPwc(large);
+    constexpr std::array<std::uint8_t, 20> largeSha1 = {0xDD, 0x7C, 0x2B, 0x62, 0x49, 0xE6, 0x44, 0xBD, 0xFE, 0xCD,
+                                                        0xAF, 0x8E, 0x2F, 0xC0, 0x52, 0x75, 0x45, 0x2E, 0x2E, 0x73};
+    CHECK(std::ranges::equal(ue5parse::hashTencentSha1(large), std::as_bytes(std::span(largeSha1))));
 }
 
 TEST(pakMountPointOffsetSkipsLeadingFields) {
@@ -372,17 +374,6 @@ TEST(back4BloodPakFooterBothLayouts) {
     CHECK(info->indexOffset == 0x5000);
     CHECK(info->indexSize == 0x90);
     CHECK(info->getMethodName(1) == "Oodle");
-}
-
-TEST(silverPalacePakFooterXorsIndex) {
-    constexpr std::uint64_t mask = 0x8b3c9f2a5e1d7046;
-    Writer footer;
-    writeStandardFooter(footer, 0x12E15A6F, 11, static_cast<std::int64_t>(0x6000 ^ mask), static_cast<std::int64_t>(0x300 ^ mask));
-    footer.zeros(FPakInfo::methodNameLength * 5);
-    auto info = parsePakInfo(footer.span(), EGame::GAME_SilverPalace);
-    REQUIRE(info.has_value());
-    CHECK(info->indexOffset == 0x6000);
-    CHECK(info->indexSize == 0x300);
 }
 
 TEST(lordOfMysteriesPakFooterHashFirst) {

@@ -62,6 +62,14 @@ FArchive& FArchive::operator<<(FWeakObjectPtr&) {
     return *this;
 }
 
+//! Unreal stores a name in memory data as a string.
+FArchive& FMemoryReaderView::operator<<(FName& Value) {
+    FString Name;
+    *this << Name;
+    Value = FName(Name.ToUtf8());
+    return *this;
+}
+
 FString FArchive::ReadUtf8String() {
     int32 Count = ReadCount(1);
     if (Count == 0)
@@ -417,7 +425,7 @@ FText ReadTextHistory(FArchive& Ar, ETextHistoryType History, int32 Depth) {
         FName TableId;
         FString Key;
         Ar << TableId << Key;
-        if (Ar.GetGame() == EGame::GAME_DeltaForce)
+        if (isDeltaForce(Ar.GetGame()))
             Ar.SkipBytes(4);
         return FText::FromStringTable(TableId, std::move(Key));
     }

@@ -44,6 +44,8 @@ IMPLEMENT_FIELD(FSoftClassProperty)
 IMPLEMENT_FIELD(FInterfaceProperty)
 IMPLEMENT_FIELD(FNameProperty)
 IMPLEMENT_FIELD(FStrProperty)
+IMPLEMENT_FIELD(FAnsiStrProperty)
+IMPLEMENT_FIELD(FUtf8StrProperty)
 IMPLEMENT_FIELD(FTextProperty)
 IMPLEMENT_FIELD(FStructProperty)
 IMPLEMENT_FIELD(FArrayProperty)
@@ -453,6 +455,19 @@ void FStrProperty::SerializeItem(FArchive& Ar, void* Value) const {
     Ar << *static_cast<FString*>(Value);
 }
 
+void FAnsiStrProperty::SerializeItem(FArchive& Ar, void* Value) const {
+    const int32 Count = Ar.ReadCount(1);
+    std::u16string Text;
+    Text.reserve(static_cast<std::size_t>(Count));
+    for (const std::byte Character : Ar.ReadView(Count))
+        Text.push_back(static_cast<char16_t>(Character));
+    *static_cast<FString*>(Value) = FString(std::u16string_view(Text));
+}
+
+void FUtf8StrProperty::SerializeItem(FArchive& Ar, void* Value) const {
+    *static_cast<FString*>(Value) = Ar.ReadUtf8String();
+}
+
 bool FTextProperty::Identical(const void* A, const void* B, uint32) const {
     const FText& TextA = *static_cast<const FText*>(A);
     if (B == nullptr)
@@ -659,6 +674,8 @@ const FPropertyClassEntry PropertyClasses[] = {
     {"InterfaceProperty", &FInterfaceProperty::StaticClass},
     {"NameProperty", &FNameProperty::StaticClass},
     {"StrProperty", &FStrProperty::StaticClass},
+    {"AnsiStrProperty", &FAnsiStrProperty::StaticClass},
+    {"Utf8StrProperty", &FUtf8StrProperty::StaticClass},
     {"TextProperty", &FTextProperty::StaticClass},
     {"StructProperty", &FStructProperty::StaticClass},
     {"ArrayProperty", &FArrayProperty::StaticClass},
@@ -723,6 +740,10 @@ FProperty* ConstructProperty(FFieldClass* Class, FFieldVariant Owner, FName Name
         return new FNameProperty(Owner, Name, Flags);
     if (Class == FStrProperty::StaticClass())
         return new FStrProperty(Owner, Name, Flags);
+    if (Class == FAnsiStrProperty::StaticClass())
+        return new FAnsiStrProperty(Owner, Name, Flags);
+    if (Class == FUtf8StrProperty::StaticClass())
+        return new FUtf8StrProperty(Owner, Name, Flags);
     if (Class == FTextProperty::StaticClass())
         return new FTextProperty(Owner, Name, Flags);
     if (Class == FStructProperty::StaticClass())

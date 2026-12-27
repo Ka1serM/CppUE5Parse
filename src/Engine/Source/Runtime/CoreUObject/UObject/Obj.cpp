@@ -1,3 +1,4 @@
+#include "CppUE5Parse/GameTypes/PUBGNewState/PUBGNewStateObjects.h"
 #include "CppUE5Parse/Package/Package.h"
 #include "CppUE5Parse/Provider/FileProvider.h"
 #include "Engine/Source/Runtime/Core/Serialization/Archive.h"
@@ -226,6 +227,40 @@ void SerializeLegacyObjectHeader(const UObject& Object, FArchive& Ar) {
 
 }
 
+void SerializeNewStateFields(UObject& Object, FArchive& Ar) {
+    const bool bDefaultObject = Object.HasAnyFlags(RF_ClassDefaultObject);
+    const NewStateLayout* Layout = nullptr;
+    for (const UClass* Class = Object.GetClass(); Class != nullptr && Layout == nullptr; Class = Class->GetSuperClass()) {
+        Layout = findNewStateLayout(Class->GetName().ToUtf8());
+        if (Layout != nullptr && !Layout->appliesTo(bDefaultObject))
+            return;
+    }
+    if (Layout == nullptr)
+        return;
+    FString String;
+    FText Text;
+    for (const NewStateField& Field : Layout->fields) {
+        switch (Field.kind) {
+        case NewStateFieldKind::None:
+            return;
+        case NewStateFieldKind::Skip:
+            Ar.SkipBytes(Field.size);
+            break;
+        case NewStateFieldKind::String:
+            Ar << String;
+            break;
+        case NewStateFieldKind::Text:
+            Ar << Text;
+            break;
+        case NewStateFieldKind::Property:
+            const FProperty* Property = Object.GetClass()->FindPropertyByName(FName(Field.property));
+            UE5PARSE_CHECK(Property != nullptr);
+            Property->SerializeItem(Ar, Property->ContainerPtrToValuePtr<void>(&Object));
+            break;
+        }
+    }
+}
+
 void UObject::Serialize(FArchive& Ar) {
     const bool bLegacy = Ar.GetGame() < EGame::GAME_UE4_0;
     if (bLegacy)
@@ -241,6 +276,8 @@ void UObject::Serialize(FArchive& Ar) {
             Ar << LegacyName;
         return;
     }
+    if (Ar.GetGame() == EGame::GAME_PUBGNewState)
+        SerializeNewStateFields(*this, Ar);
     bool bHasGuid = false;
     Ar << bHasGuid;
     if (bHasGuid) {

@@ -22,5 +22,6 @@ private:
 };
 
 const FConfigFile& GetEngineIni();
+bool IsConsoleVariableEnabled(std::string_view Name);
 
 }

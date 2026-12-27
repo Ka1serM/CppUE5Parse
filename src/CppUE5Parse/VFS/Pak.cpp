@@ -1,21 +1,21 @@
 #include "CppUE5Parse/VFS/Pak.h"
 
-#include <array>
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <optional>
 #include <string>
 
 #include "CppUE5Parse/Core/Check.h"
 #include "CppUE5Parse/GameTypes/ArenaBreakoutInfinite/ArenaBreakoutInfiniteAes.h"
-#include "CppUE5Parse/GameTypes/InZOI/InZOIPakInfo.h"
-#include "CppUE5Parse/GameTypes/MarvelRivals/MarvelRivalsAes.h"
 #include "CppUE5Parse/GameTypes/Century/CenturyDecrypt.h"
 #include "CppUE5Parse/GameTypes/GameForPeace/GameForPeaceIni.h"
 #include "CppUE5Parse/GameTypes/GangstarMirageCity/GangstarMirageCityAes.h"
+#include "CppUE5Parse/GameTypes/InZOI/InZOIPakInfo.h"
+#include "CppUE5Parse/GameTypes/MarvelRivals/MarvelRivalsAes.h"
 #include "CppUE5Parse/GameTypes/NevernessToEverness/NevernessToEvernessIni.h"
-#include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
 #include "CppUE5Parse/GameTypes/PUBGMobile/PUBGMobileCrypto.h"
+#include "CppUE5Parse/GameTypes/ProSpi/ProSpiDecrypt.h"
 #include "CppUE5Parse/GameTypes/SleeplessWilds/SleeplessWildsOodle.h"
 #include "CppUE5Parse/GameTypes/Snowbreak/SnowbreakLua.h"
 #include "CppUE5Parse/GameTypes/Strinova/StrinovaLua.h"
@@ -210,7 +210,6 @@ constexpr std::uint32_t magicArenaBreakoutMobile = 0x57647500;
 constexpr std::uint32_t magicAssaultFireFuture = 0x4F6FAE86;
 constexpr std::uint32_t magicDuneAwakening = 0xA590ED1E;
 constexpr std::uint32_t magicBack4Blood = 0x18772;
-constexpr std::uint32_t magicSilverPalace = 0x12E15A6F;
 constexpr std::uint32_t magicValorantSource = 0x167C2AB4;
 //! VALORANT: Source writes its method names at a fixed position after fields of variable length.
 constexpr std::size_t valorantSourceMethodNamesOffset = 126;
@@ -239,8 +238,6 @@ std::uint32_t getGamePakMagic(EGame game) {
         return magicAssaultFireFuture;
     case EGame::GAME_KartRiderDrift:
         return magicKartRiderDrift;
-    case EGame::GAME_SilverPalace:
-        return magicSilverPalace;
     case EGame::GAME_ArcheAgeChronicles:
         return magicArcheAgeChronicles;
     default:
@@ -508,10 +505,6 @@ std::optional<FPakInfo> readGameFooter(std::span<const std::byte> footer, EGame 
             info.encryptionKeyGuid = {};
             fields.indexOffset = static_cast<std::int64_t>((static_cast<std::uint64_t>(fields.indexOffset) ^ 0xD5B9B05CE8143A3C) - 0xAA);
             fields.indexSize = static_cast<std::int64_t>((static_cast<std::uint64_t>(fields.indexSize) ^ 0x6DB425B4BC084B4B) - 0xA8);
-        }
-        if (game == EGame::GAME_SilverPalace) {
-            fields.indexOffset = static_cast<std::int64_t>(static_cast<std::uint64_t>(fields.indexOffset) ^ 0x8b3c9f2a5e1d7046);
-            fields.indexSize = static_cast<std::int64_t>(static_cast<std::uint64_t>(fields.indexSize) ^ 0x8b3c9f2a5e1d7046);
         }
         if (game == EGame::GAME_DeadByDaylight || game == EGame::GAME_DeadByDaylight_Old) {
             std::span<const std::byte> custom = reader.readBytes(28);
@@ -794,9 +787,9 @@ Result<FPakInfo> readPakInfo(const FileSource& file, EGame game, std::span<const
     std::size_t tailLimit = footerLayouts[0].size;
     if (isCustomGame(game))
         tailLimit = game == EGame::GAME_KartRiderDrift || game == EGame::GAME_InZOI ? sizeKartRiderDrift
-                    : game == EGame::GAME_DuneAwakening                            ? sizeDuneAwakening
-                    : game == EGame::GAME_ValorantSource                           ? valorantSourceFooterSize
-                                                                                   : sizeDeadByDaylight;
+                    : game == EGame::GAME_DuneAwakening                             ? sizeDuneAwakening
+                    : game == EGame::GAME_ValorantSource                            ? valorantSourceFooterSize
+                                                                                    : sizeDeadByDaylight;
     std::size_t tailSize = static_cast<std::size_t>(std::min<std::uint64_t>(size, tailLimit));
     Result<void> read = file.read(size - tailSize, {tail, tailSize});
     if (!read)
@@ -1166,8 +1159,9 @@ Result<std::uint32_t> readPakEntry(ByteReader& reader, const FPakInfo& info, Pak
 }
 
 bool needsEntryPath(EGame game) {
-    return game == EGame::GAME_MarvelRivals || game == EGame::GAME_TamasShadowveil || game == EGame::GAME_WutheringWaves || game == EGame::GAME_OperationApocalypse || game == EGame::GAME_MindsEye
-           || game == EGame::GAME_ArenaBreakoutInfinite || game == EGame::GAME_ArenaBreakoutMobile || game == EGame::GAME_Snowbreak || game == EGame::GAME_Strinova
+    return game == EGame::GAME_MarvelRivals || game == EGame::GAME_TamasShadowveil || game == EGame::GAME_WutheringWaves
+           || game == EGame::GAME_OperationApocalypse || game == EGame::GAME_MindsEye || game == EGame::GAME_ArenaBreakoutInfinite
+           || game == EGame::GAME_ArenaBreakoutMobile || game == EGame::GAME_Snowbreak || game == EGame::GAME_Strinova
            || game == EGame::GAME_NevernessToEverness || game == EGame::GAME_GameForPeace;
 }
 
@@ -1268,7 +1262,7 @@ Result<PakPrimaryIndex> parseValorantSourcePrimaryIndex(std::span<const std::byt
 std::size_t getPakMountPointOffset(const FPakInfo& info) {
     if (info.version < EPakFileVersion::PathHashIndex)
         return 0;
-    if (info.game == EGame::GAME_DreamStar || info.game == EGame::GAME_DeltaForce)
+    if (info.game == EGame::GAME_DreamStar || isDeltaForce(info.game))
         return 8 + 4;
     if (info.game == EGame::GAME_CrystalOfAtlan)
         return 4;
@@ -1286,7 +1280,7 @@ Result<PakPrimaryIndex> parsePakPrimaryIndex(std::span<const std::byte> index, c
     PakPrimaryIndex primary;
     EGame game = info.game;
     //! Dream Star and Delta Force write the path hash seed and the entry count before the mount point.
-    bool countFirst = game == EGame::GAME_DreamStar || game == EGame::GAME_DeltaForce;
+    bool countFirst = game == EGame::GAME_DreamStar || isDeltaForce(game);
     std::int32_t entryCount = 0;
     if (countFirst) {
         reader.skip(8);
@@ -1404,7 +1398,7 @@ void transformStored(EGame game, std::span<std::byte> data) {
 }
 
 Result<void> PakFile::decrypt(const FPakEntry& entry, std::uint64_t position, std::span<std::byte> raw, std::uint64_t streamStart, std::string_view fileName,
-                             bool chunked) const {
+                              bool chunked) const {
     if (isPubgMobile(info.game))
         return decryptPubgMobile(raw, fileName, entry.customData, entry.customKey);
     if (info.game == EGame::GAME_ValorantSource) {

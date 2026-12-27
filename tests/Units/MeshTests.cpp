@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "Engine/Source/Runtime/Core/Serialization/Archive.h"
+#include "Engine/Source/Runtime/CoreUObject/UObject/NoExportTypes.h"
 #include "Engine/Source/Runtime/Engine/Components/InstancedStaticMeshComponent.h"
 #include "Engine/Source/Runtime/Engine/RawIndexBuffer.h"
 #include "Engine/Source/Runtime/Engine/Rendering/PositionVertexBuffer.h"
@@ -402,4 +403,33 @@ TEST(throneAndLibertyRejectsUnknownElementSize) {
     data.put<std::int32_t>(0);
     InstanceRead read = readInstances(data, EGame::GAME_ThroneAndLiberty);
     CHECK(read.error);
+}
+
+TEST(memoryReaderReadsNameAsString) {
+    Writer data;
+    data.put<std::int32_t>(4);
+    data.put<char>('L');
+    data.put<char>('O');
+    data.put<char>('D');
+    data.put<char>(0);
+    FMemoryReaderView ar(data.bytes);
+    ue5parse::runtime::FName name;
+    static_cast<ue5parse::runtime::FArchive&>(ar) << name;
+    REQUIRE(!ar.IsError());
+    CHECK(name == ue5parse::runtime::FName("LOD"));
+    CHECK(ar.AtEnd());
+}
+
+TEST(perPlatformFloatHasPlatformMapFrom58) {
+    Writer data;
+    data.put<std::int32_t>(0);
+    data.put<float>(2.0f);
+    data.put<std::int32_t>(0);
+    FMemoryReaderView ar(data.bytes);
+    ar.SetGame(EGame::GAME_UE5_8);
+    ue5parse::runtime::FPerPlatformFloat size;
+    ar << size;
+    REQUIRE(!ar.IsError());
+    CHECK(size.Default == 2.0f);
+    CHECK(ar.AtEnd());
 }

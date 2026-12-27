@@ -4,6 +4,7 @@
 #include "Engine/Source/Runtime/Core/Math/Matrix.h"
 #include "Engine/Source/Runtime/Core/Math/Transform.h"
 #include "Engine/Source/Runtime/Engine/Components/SkinnedMeshComponent.h"
+#include "Engine/Source/Runtime/Engine/InstanceDataSceneProxy.h"
 
 #include "InstancedSkinnedMeshComponent.generated.h"
 
@@ -26,12 +27,6 @@ struct FSkinnedMeshInstanceData {
 struct FSkinnedMeshInstanceData_Deprecated {
     FMatrix44f Transform;
     uint32 BankIndex = 0;
-};
-
-struct FCompressedSpatialHashItem {
-    FInt64Vector Coord;
-    int32 Level = 0;
-    int32 NumInstances = 0;
 };
 
 struct FBoneAttachmentSocketReference {
@@ -90,6 +85,7 @@ public:
     int32 MaxInstanceId = 0;
     TArray<FBoneAttachmentSocketReference> BoneAttachmentSockets;
     TArray<uint32> BoneAttachmentBindings;
+    uint32 PrimitiveLocalToWorldHash = 0;
     TArray<FCompressedSpatialHashItem> Hashes;
     TArray<int32> ProxyIndexToComponentIndexRemap;
 };

@@ -63,8 +63,10 @@ void UMaterialInterface::Serialize(FArchive& Ar) {
 }
 
 void UMaterialInterface::SerializeCachedExpressionData(FArchive& Ar) {
-    if (Ar.GetRemaining() < 4
-        || !Ar.CustomVerAtLeast(FUE5ReleaseStreamObjectVersion::GUID, FUE5ReleaseStreamObjectVersion::MaterialInterfaceSavedCachedData, EGame::GAME_UE5_0))
+    const bool bHasCachedExpressionData =
+        Ar.GetGame() == EGame::GAME_DeltaForceMobile
+        || Ar.CustomVerAtLeast(FUE5ReleaseStreamObjectVersion::GUID, FUE5ReleaseStreamObjectVersion::MaterialInterfaceSavedCachedData, EGame::GAME_UE5_0);
+    if (Ar.GetRemaining() < 4 || !bHasCachedExpressionData)
         return;
     bool bSavedCachedExpressionData = false;
     Ar << bSavedCachedExpressionData;

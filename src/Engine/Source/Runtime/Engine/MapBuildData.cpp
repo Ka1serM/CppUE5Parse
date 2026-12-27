@@ -110,7 +110,7 @@ void UMapBuildDataRegistry::Serialize(FArchive& Ar) {
         if (Game == EGame::GAME_TheFirstDescendant)
             return;
         if (Game == EGame::GAME_SilverPalace)
-            Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(17)) * 17);
+            Ar.SkipBytes(static_cast<int64>(Ar.ReadCount(17)) * 17 + 8);
         Ar << ReflectionCaptureBuildData;
     }
     if (Game == EGame::GAME_ArenaBreakoutInfinite || Game == EGame::GAME_ArenaBreakoutMobile || Game == EGame::GAME_TamasShadowveil)
@@ -122,7 +122,8 @@ void UMapBuildDataRegistry::Serialize(FArchive& Ar) {
         Ar.SkipBytes(Ar.Read<int32>() - 4);
     if (Ar.CustomVerAtLeast(FRenderingObjectVersion::GUID, FRenderingObjectVersion::SkyAtmosphereStaticLightingVersioning, EGame::GAME_UE4_24))
         Ar << SkyAtmosphereBuildData;
-    if (!Ar.CustomVerAtLeast(FFortniteMainBranchObjectVersion::GUID, FFortniteMainBranchObjectVersion::VolumetricLightMapGridDescSupport, EGame::GAME_UE5_5))
+    if (!Ar.CustomVerAtLeast(FFortniteMainBranchObjectVersion::GUID, FFortniteMainBranchObjectVersion::VolumetricLightMapGridDescSupport, EGame::GAME_UE5_5)
+        && Game != EGame::GAME_SilverPalace)
         return;
     bool bHasGrid = false;
     Ar << bHasGrid;

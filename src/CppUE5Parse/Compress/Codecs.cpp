@@ -41,22 +41,22 @@ libdeflate_decompressor* threadDeflate() {
     return decompressor.get();
 }
 
+using DeflateFunction = decltype(&libdeflate_zlib_decompress);
+
 class ZlibDecompressor final : public Decompressor {
 public:
-    explicit ZlibDecompressor(bool gzip) : gzip(gzip) {}
+    ZlibDecompressor(DeflateFunction function, const char* name) : function(function), name(name) {}
     Result<void> decompress(std::span<const std::byte> input, std::span<std::byte> output) const noexcept override {
-        libdeflate_decompressor* decompressor = threadDeflate();
-        libdeflate_result result = gzip ? libdeflate_gzip_decompress(decompressor, input.data(), input.size(), output.data(), output.size(), nullptr)
-                                        : libdeflate_zlib_decompress(decompressor, input.data(), input.size(), output.data(), output.size(), nullptr);
-        if (result != LIBDEFLATE_SUCCESS)
-            return fail(ErrorCode::Decompression, gzip ? "Gzip" : "Zlib");
+        if (function(threadDeflate(), input.data(), input.size(), output.data(), output.size(), nullptr) != LIBDEFLATE_SUCCESS)
+            return fail(ErrorCode::Decompression, name);
         return {};
     }
     std::size_t getInputSlack() const noexcept override { return 0; }
     std::size_t getOutputSlack() const noexcept override { return 0; }
 
 private:
-    bool gzip;
+    DeflateFunction function;
+    const char* name;
 };
 
 struct ZstdFree {
@@ -125,8 +125,11 @@ public:
 
 Codecs::Codecs() {
     set("Oodle", std::make_unique<OodleDecompressor>());
-    set("Zlib", std::make_unique<ZlibDecompressor>(false));
-    set("Gzip", std::make_unique<ZlibDecompressor>(true));
+    set("Zlib", std::make_unique<ZlibDecompressor>(&libdeflate_zlib_decompress, "Zlib"));
+    set("Gzip", std::make_unique<ZlibDecompressor>(&libdeflate_gzip_decompress, "Gzip"));
+    set("Deflate", std::make_unique<ZlibDecompressor>(&libdeflate_deflate_decompress, "Deflate"));
+    for (std::string_view name : {"XB1Zlib", "XboxOneZlib", "XboxOneGDKZlib"})
+        set(name, std::make_unique<ZlibDecompressor>(&libdeflate_zlib_decompress, "Zlib"));
     set("Zstd", std::make_unique<ZstdDecompressor>());
     set("LZ4", std::make_unique<Lz4Decompressor>());
     set("Brotli", std::make_unique<BrotliDecompressor>());

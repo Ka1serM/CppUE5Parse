@@ -27,7 +27,7 @@ class Package;
 struct GameData {
     //! ACE7Key.bin for GAME_AceCombat7; an empty key leaves the packages encrypted.
     std::vector<std::byte> aceCombat7Key;
-    //! PUBGNameHashMap.json for GAME_PlayerUnknownsBattlegrounds: each stored name to its real name.
+    //! PUBGNameHashMap.json for GAME_PlayerUnknownsBattlegrounds or PUBGNewStateNameHashMap.json for GAME_PUBGNewState: each stored name to its real name.
     std::unordered_map<std::string, std::string> playerUnknownsBattlegroundsNames;
 };
 
@@ -68,6 +68,8 @@ public:
     Result<const Package*> loadPackage(std::string_view path, std::stop_token stop = {}) const;
     Result<const Package*> loadPackage(FPackageId id, std::stop_token stop = {}) const;
     Result<std::vector<std::byte>> readFile(std::string_view path, std::stop_token stop = {}) const;
+    //! Reads the file next to a legacy package that has its path but another extension.
+    Result<std::vector<std::byte>> readPackageSibling(FName packageName, std::string_view extension) const;
     Result<const FAssetRegistryState*> getAssetRegistry(std::string_view path) const;
     std::optional<FileEntry> findTextureFileCache(std::string_view name) const;
 

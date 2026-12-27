@@ -5,6 +5,7 @@
 
 #include "CppUE5Parse/GameTypes/FinalFantasy7Rebirth/FinalFantasy7RebirthMesh.h"
 #include "CppUE5Parse/Provider/FileProvider.h"
+#include "Engine/Source/Runtime/Core/Misc/ConfigCacheIni.h"
 #include "Engine/Source/Runtime/Core/UObject/DevObjectVersion.h"
 #include "Engine/Source/Runtime/CoreUObject/Serialization/BulkData.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/LinkerLoad.h"
@@ -119,6 +120,11 @@ void SkipNaniteHierarchyNodes(FArchive& Ar) {
     SkipArray(Ar, Fanout * (16 + 12 + 4 + 12 + 4 + Misc2Size));
 }
 
+//! UE 5.6 adds a raw data header to the ray tracing geometry; Silver Palace has it on UE 5.4.
+bool HasRayTracingRawDataHeader(EGame Game) {
+    return Game >= EGame::GAME_UE5_6 || Game == EGame::GAME_SilverPalace;
+}
+
 void SkipStaticMeshRayTracingProxy(FArchive& Ar) {
     FStripDataFlags StripFlags(Ar);
     bool bUsingRenderingLODs = false;
@@ -136,7 +142,7 @@ void SkipStaticMeshRayTracingProxy(FArchive& Ar) {
         bool bOwnsRayTracingGeometry = false;
         Ar << bOwnsRayTracingGeometry;
         bool bBuffersInlined = false;
-        if (Ar.GetGame() >= EGame::GAME_UE5_6)
+        if (HasRayTracingRawDataHeader(Ar.GetGame()))
             Ar << bBuffersInlined;
         if (bBuffersInlined) {
             Ar.SetError(ErrorCode::UnsupportedVersion, "FStaticMeshRayTracingProxyLOD.Inlined");
@@ -144,7 +150,7 @@ void SkipStaticMeshRayTracingProxy(FArchive& Ar) {
         }
         FByteBulkData Streamable;
         Streamable.Serialize(Ar);
-        if (Ar.GetGame() < EGame::GAME_UE5_6)
+        if (!HasRayTracingRawDataHeader(Ar.GetGame()))
             continue;
         if (bOwnsBuffers)
             Ar.SkipBytes(4 + 8 + 16 + 8 + 8);
@@ -363,6 +369,7 @@ int64 GetStreamedGameDataSize(EGame Game) {
         return 29;
     case EGame::GAME_StarWarsJediSurvivor:
     case EGame::GAME_DeltaForce:
+    case EGame::GAME_DeltaForceMobile:
         return 4;
     case EGame::GAME_FateTrigger:
         return 5;
@@ -551,7 +558,7 @@ void FStaticMeshLODResources::SerializeBuffers(FArchive& Ar) {
     if (Game == EGame::GAME_FinalFantasy7Rebirth)
         SerializeFinalFantasy7RebirthIndices(Ar);
     if (Ar.GetGame() >= EGame::GAME_UE4_25 && !StripFlags.IsClassDataStripped(CDSF_RayTracingResources)) {
-        if (Ar.GetGame() >= EGame::GAME_UE5_6)
+        if (HasRayTracingRawDataHeader(Ar.GetGame()))
             Ar.SkipBytes(RayTracingRawDataHeaderSize);
         SkipBulkSerializedArray(Ar);
     }
@@ -668,7 +675,7 @@ void FStaticMeshLODResources::Serialize(FArchive& Ar) {
         Ar.SkipBytes(4);
     if (Ar.IsError() || StripFlags.IsAudioVisualDataStripped() || bIsLODCookedOut)
         return;
-    if (Game >= EGame::GAME_UE5_5 || Game == EGame::GAME_MetalGearSolidDelta) {
+    if (Game >= EGame::GAME_UE5_5 || Game == EGame::GAME_MetalGearSolidDelta || Game == EGame::GAME_SilverPalace) {
         bool bHasRayTracingGeometry = false;
         Ar << bHasRayTracingGeometry;
     }
@@ -686,7 +693,7 @@ void FStaticMeshLODResources::Serialize(FArchive& Ar) {
         Ar.SkipBytes(8 + 4 * 4 + 2 * 4 + 2 * 4 + 5 * 2 * 4);
         if (HasTessellation(Ar))
             Ar.SkipBytes(2 * 4);
-        Ar.SkipBytes((Game >= EGame::GAME_UE5_6 ? RayTracingRawDataHeaderSize : 0) + GetStreamedGameDataSize(Game));
+        Ar.SkipBytes((HasRayTracingRawDataHeader(Game) ? RayTracingRawDataHeaderSize : 0) + GetStreamedGameDataSize(Game));
     }
     Ar.SkipBytes(12);
     if (Game == EGame::GAME_StarWarsJediSurvivor || Game == EGame::GAME_TheFinals || Game == EGame::GAME_TheFinalsTencent || Game == EGame::GAME_ArcRaiders)
@@ -1036,6 +1043,9 @@ void FStaticMeshRenderData::SerializeUndawnLODs(FArchive& Ar) {
 
 void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
     const EGame Game = Ar.GetGame();
+    //! Desktop games with this setting also save the lowest LOD of the mobile platforms.
+    if (IsConsoleVariableEnabled("r.StaticMesh.KeepMobileMinLODSettingOnDesktop"))
+        Ar.SkipBytes(sizeof(int32));
     if (Game == EGame::GAME_DeadIsland2) {
         SerializeDeadIsland2(Ar);
         return;
@@ -1076,7 +1086,7 @@ void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
         Ar << NumInlinedLODs;
     if (Game >= EGame::GAME_UE5_0) {
         NaniteResources.Serialize(Ar);
-        if (Game >= EGame::GAME_UE5_5) {
+        if (Game >= EGame::GAME_UE5_5 || Game == EGame::GAME_SilverPalace) {
             bool bHasRayTracingProxy = false;
             Ar << bHasRayTracingProxy;
             if (bHasRayTracingProxy)
@@ -1115,7 +1125,7 @@ void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
             Ar << bLODsShareStaticLighting;
         }
     }
-    if (Game < EGame::GAME_UE4_14) {
+    if (Game < EGame::GAME_UE4_14 || Game == EGame::GAME_DeltaForceMobile) {
         bool bReducedBySimplygon = false;
         Ar << bReducedBySimplygon;
     }
@@ -1128,14 +1138,13 @@ void FStaticMeshRenderData::Serialize(FArchive& Ar, bool bStreamableLODs) {
         Ar.SkipBytes(8);
     const int32 ScreenSizeCount = GetScreenSizeCount(Game);
     for (int32 i = 0; i < ScreenSizeCount; i++) {
-        if (Game >= EGame::GAME_UE4_20) {
-            bool bCooked = false;
-            Ar << bCooked;
-        }
-        float Size = 0;
-        Ar << Size;
+        FPerPlatformFloat Size;
+        if (Game >= EGame::GAME_UE4_20)
+            Ar << Size;
+        else
+            Ar << Size.Default;
         if (i < static_cast<int32>(std::size(ScreenSize)))
-            ScreenSize[i] = Size;
+            ScreenSize[i] = Size.Default;
         if (Game == EGame::GAME_HogwartsLegacy)
             Ar.SkipBytes(8);
         if (Game == EGame::GAME_VisionsofMana || Game == EGame::GAME_ValorantSource)
@@ -1196,8 +1205,13 @@ void UStaticMesh::SkipOccluderData(FArchive& Ar) {
         SkipNeedForSpeedMobileBufferData(Ar);
         return;
     case EGame::GAME_ArenaBreakoutMobile:
+    case EGame::GAME_DeltaForceMobile:
     case EGame::GAME_ValorantSource:
         SkipBulkArrays(Ar, 2);
+        return;
+    case EGame::GAME_PUBGNewState:
+        SkipBulkArrays(Ar, 2);
+        Ar.SkipBytes(4);
         return;
     case EGame::GAME_Farlight84: {
         SkipBulkArrays(Ar, 2);
@@ -1324,8 +1338,8 @@ void UStaticMesh::Serialize(FArchive& Ar) {
     for (UObject* Socket : SocketObjects)
         Sockets.Add(Cast<UStaticMeshSocket>(Socket));
     if (bCooked) {
-        const bool bStreamableLODs = Game == EGame::GAME_WeHappyFew ||
-                                     (Game == EGame::GAME_GameForPeace && GetLoadedBoolPropertyValue(Ar, this, FName("bIsStreamable")));
+        const bool bStreamableLODs =
+            Game == EGame::GAME_WeHappyFew || (Game == EGame::GAME_GameForPeace && GetLoadedBoolPropertyValue(Ar, this, FName("bIsStreamable")));
         RenderData = std::make_unique<FStaticMeshRenderData>();
         RenderData->Serialize(Ar, bStreamableLODs);
         if (Ar.IsError())

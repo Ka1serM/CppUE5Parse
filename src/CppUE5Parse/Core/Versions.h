@@ -135,6 +135,7 @@ enum class EGame : std::uint32_t {
     GAME_eFootball = GAME_UE4_26 + 29,
     GAME_ArenaBreakoutMobile = GAME_UE4_26 + 30,
     GAME_ValorantSource = GAME_UE4_26 + 31,
+    GAME_PUBGNewState = GAME_UE4_26 + 32,
     GAME_UE4_27 = 0x4000000 + (27 << 16),
     GAME_Splitgate = GAME_UE4_27 + 1,
     GAME_HYENAS = GAME_UE4_27 + 2,
@@ -177,6 +178,7 @@ enum class EGame : std::uint32_t {
     GAME_GangstarMirageCity = GAME_UE4_27 + 39,
     GAME_ArcheAgeWar = GAME_UE4_27 + 40,
     GAME_GhostwireTokyo = GAME_UE4_27 + 41,
+    GAME_DeltaForceMobile = GAME_UE4_27 + 42,
     GAME_UE4_28 = 0x4000000 + (28 << 16),
     GAME_UE4_LATEST = GAME_UE4_28,
     GAME_UE5_0 = 0x5000000 + (0 << 16),
@@ -288,6 +290,7 @@ enum class EGame : std::uint32_t {
     GAME_ConanExilesEnhanced = GAME_UE5_8 + 1,
     GAME_ARKSurvivalAscended = GAME_UE5_8 + 2,
     GAME_MisaOnline = GAME_UE5_8 + 3,
+    GAME_CinderCity = GAME_UE5_8 + 4,
     GAME_WutheringWavesFastGeo = GAME_UE5_8 + 100,
     GAME_UE5_9 = 0x5000000 + (9 << 16),
     GAME_UE5_LATEST = GAME_UE5_9,
@@ -941,6 +944,7 @@ inline constexpr std::array gamePresets{
     GamePreset{EGame::GAME_eFootball, "GAME_eFootball", "eFootball"},
     GamePreset{EGame::GAME_ArenaBreakoutMobile, "GAME_ArenaBreakoutMobile", "Arena Breakout (Mobile)"},
     GamePreset{EGame::GAME_ValorantSource, "GAME_ValorantSource", "VALORANT: Source"},
+    GamePreset{EGame::GAME_PUBGNewState, "GAME_PUBGNewState", "PUBG: New State"},
     GamePreset{EGame::GAME_UE4_27, "GAME_UE4_27", "Unreal Engine 4.27"},
     GamePreset{EGame::GAME_Splitgate, "GAME_Splitgate", "Splitgate"},
     GamePreset{EGame::GAME_HYENAS, "GAME_HYENAS", "HYENAS"},
@@ -983,14 +987,22 @@ inline constexpr std::array gamePresets{
     GamePreset{EGame::GAME_GangstarMirageCity, "GAME_GangstarMirageCity", "Gangstar Mirage City"},
     GamePreset{EGame::GAME_ArcheAgeWar, "GAME_ArcheAgeWar", "ArcheAge War"},
     GamePreset{EGame::GAME_GhostwireTokyo, "GAME_GhostwireTokyo", "Ghostwire: Tokyo"},
+    GamePreset{EGame::GAME_DeltaForceMobile, "GAME_DeltaForceMobile", "Delta Force Mobile"},
     GamePreset{EGame::GAME_UE4_28, "GAME_UE4_28", "Unreal Engine 4.28"},
     GamePreset{EGame::GAME_UE5_0, "GAME_UE5_0", "Unreal Engine 5.0"},
     GamePreset{EGame::GAME_MeetYourMaker, "GAME_MeetYourMaker", "Meet Your Maker"},
     GamePreset{EGame::GAME_BlackMythWukong, "GAME_BlackMythWukong", "Black Myth: Wukong"},
     //! UE 5.0 Early Access has no EUnrealEngineObjectUE5Version.
-    GamePreset{EGame::GAME_UE5_EA_Legacy, "GAME_UE5_EA_Legacy", "Unreal Engine 5.0 Early Access (before the IoStore update)", {static_cast<std::int32_t>(EUnrealEngineObjectUE4Version::AUTOMATIC_VERSION), 0}},
-    GamePreset{EGame::GAME_TheMatrixAwakens, "GAME_TheMatrixAwakens", "The Matrix Awakens", {static_cast<std::int32_t>(EUnrealEngineObjectUE4Version::AUTOMATIC_VERSION), 0}},
-    GamePreset{EGame::GAME_UE5_EA, "GAME_UE5_EA", "Unreal Engine 5.0 Early Access", {static_cast<std::int32_t>(EUnrealEngineObjectUE4Version::AUTOMATIC_VERSION), 0}},
+    GamePreset{EGame::GAME_UE5_EA_Legacy,
+               "GAME_UE5_EA_Legacy",
+               "Unreal Engine 5.0 Early Access (before the IoStore update)",
+               {static_cast<std::int32_t>(EUnrealEngineObjectUE4Version::AUTOMATIC_VERSION), 0}},
+    GamePreset{EGame::GAME_TheMatrixAwakens,
+               "GAME_TheMatrixAwakens",
+               "The Matrix Awakens",
+               {static_cast<std::int32_t>(EUnrealEngineObjectUE4Version::AUTOMATIC_VERSION), 0}},
+    GamePreset{
+        EGame::GAME_UE5_EA, "GAME_UE5_EA", "Unreal Engine 5.0 Early Access", {static_cast<std::int32_t>(EUnrealEngineObjectUE4Version::AUTOMATIC_VERSION), 0}},
     GamePreset{EGame::GAME_UE5_1, "GAME_UE5_1", "Unreal Engine 5.1"},
     GamePreset{EGame::GAME_3on3FreeStyleRebound, "GAME_3on3FreeStyleRebound", "3on3 FreeStyle: Rebound"},
     GamePreset{EGame::GAME_Placeholder, "GAME_Placeholder", "Placeholder"},
@@ -1098,6 +1110,7 @@ inline constexpr std::array gamePresets{
     GamePreset{EGame::GAME_ConanExilesEnhanced, "GAME_ConanExilesEnhanced", "Conan Exiles Enhanced"},
     GamePreset{EGame::GAME_ARKSurvivalAscended, "GAME_ARKSurvivalAscended", "ARK: Survival Ascended"},
     GamePreset{EGame::GAME_MisaOnline, "GAME_MisaOnline", "Misa Online"},
+    GamePreset{EGame::GAME_CinderCity, "GAME_CinderCity", "Cinder City"},
     GamePreset{EGame::GAME_WutheringWavesFastGeo, "GAME_WutheringWavesFastGeo", "Wuthering Waves (FastGeo containers)"},
     GamePreset{EGame::GAME_UE5_9, "GAME_UE5_9", "Unreal Engine 5.9"},
     GamePreset{EGame::GAME_UE6_0, "GAME_UE6_0", "Unreal Engine 6.0"},
@@ -1121,6 +1134,10 @@ constexpr FPackageFileVersion getPackageFileVersion(const EGame game) {
 }
 
 //! A game is a preset name, as GAME_Valorant, or an engine version, as 5.3 or 5.3.2.
+constexpr bool isDeltaForce(EGame game) {
+    return game == EGame::GAME_DeltaForce || game == EGame::GAME_DeltaForceMobile;
+}
+
 inline std::optional<EGame> parseGame(const std::string_view text) {
     if (text.starts_with("GAME_") || text.starts_with("Game_"))
         return gameOfName(text);
@@ -1131,7 +1148,7 @@ inline std::optional<EGame> parseGame(const std::string_view text) {
     if (majorError != std::errc() || afterMajor == end || *afterMajor != '.')
         return std::nullopt;
     const auto [afterMinor, minorError] = std::from_chars(afterMajor + 1, end, minor);
-    if (minorError != std::errc() || (afterMinor != end && *afterMinor != '.') || major < 3 || major > 5 || minor > 0xff)
+    if (minorError != std::errc() || (afterMinor != end && *afterMinor != '.') || major < 3 || major > 6 || minor > 0xff)
         return std::nullopt;
     const auto game = static_cast<EGame>((major << 24) + (minor << 16));
     if (std::ranges::find(gamePresets, game, &GamePreset::game) == gamePresets.end())

@@ -141,6 +141,9 @@ enum Type : int32 { Disabled, UseProjectSetting, Enabled };
 
 }
 
+UENUM()
+enum class ELightRenderingQuality : uint8 { High, Medium, Low };
+
 namespace EMegaLightsShadowMethod {
 
 UENUM()
@@ -911,7 +914,6 @@ struct FLocalizedSubtitle {
     UPROPERTY()
     uint32 bSingleLine : 1 = 0;
 };
-
 
 USTRUCT()
 struct FLightmassPrimitiveSettings {

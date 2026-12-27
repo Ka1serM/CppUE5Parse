@@ -178,6 +178,8 @@ public:
         Offset += static_cast<std::size_t>(Length);
         return View;
     }
+    using FArchive::operator<<;
+    FArchive& operator<<(FName& Value) override;
 
 private:
     std::span<const std::byte> Bytes;

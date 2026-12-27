@@ -428,6 +428,26 @@ public:
 
     uint32 GetValueTypeHashInternal(const void* Src) const override { return GetTypeHash(*static_cast<const FString*>(Src)); }
     void SerializeItem(FArchive& Ar, void* Value) const override;
+
+protected:
+    FStrProperty(FFieldClass* InClass, FFieldVariant InOwner, FName InName, EObjectFlags InFlags)
+        : TProperty<FString, FProperty>(InClass, InOwner, InName, InFlags) {}
+};
+
+class FAnsiStrProperty : public FStrProperty {
+    DECLARE_FIELD(FAnsiStrProperty, FStrProperty, CASTCLASS_FAnsiStrProperty)
+public:
+    FAnsiStrProperty(FFieldVariant InOwner, FName InName, EObjectFlags InFlags = RF_NoFlags) : FStrProperty(StaticClass(), InOwner, InName, InFlags) {}
+
+    void SerializeItem(FArchive& Ar, void* Value) const override;
+};
+
+class FUtf8StrProperty : public FStrProperty {
+    DECLARE_FIELD(FUtf8StrProperty, FStrProperty, CASTCLASS_FUtf8StrProperty)
+public:
+    FUtf8StrProperty(FFieldVariant InOwner, FName InName, EObjectFlags InFlags = RF_NoFlags) : FStrProperty(StaticClass(), InOwner, InName, InFlags) {}
+
+    void SerializeItem(FArchive& Ar, void* Value) const override;
 };
 
 class FTextProperty : public TProperty<FText, FProperty> {

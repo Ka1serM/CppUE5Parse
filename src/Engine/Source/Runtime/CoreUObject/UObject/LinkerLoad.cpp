@@ -474,6 +474,11 @@ UObject* FLinkerLoad::ResolveObject(const ue5parse::ResolvedObject& Resolved) {
     if (OuterOuter.isNull()) {
         if (Resolved.isImport())
             RegisterScriptObject(Name, Outer.getName(), Resolved.getClassName() == FName("Class"));
+        //! Mappings can list the default object of an enum class as an enum, so default objects come first.
+        std::string_view Text = Name.getText();
+        if (Text.starts_with("Default__"))
+            if (UClass* Class = FindNativeClass(FCoreRedirects::GetRedirectedClassName(FName(Text.substr(9)))))
+                return Class->GetDefaultObject();
         if (UClass* Class = FindNativeClass(FCoreRedirects::GetRedirectedClassName(Name)))
             return Class;
         if (UScriptStruct* Struct = FindNativeStruct(Name))
@@ -482,10 +487,6 @@ UObject* FLinkerLoad::ResolveObject(const ue5parse::ResolvedObject& Resolved) {
             return Enum;
         if (UFunction* Delegate = FindNativeDelegateFunction(Name))
             return Delegate;
-        std::string_view Text = Name.getText();
-        if (Text.starts_with("Default__"))
-            if (UClass* Class = FindNativeClass(FCoreRedirects::GetRedirectedClassName(FName(Text.substr(9)))))
-                return Class->GetDefaultObject();
         ReportLoadProblem("load.native_missing", FString(Resolved.getPathName()));
         return nullptr;
     }
@@ -578,6 +579,9 @@ constexpr FCustomVersion DeltaForceCustomVersions[] = {
     {FSequencerObjectVersion::GUID, FSequencerObjectVersion::ModifyLinearKeysForOldInterp},
     {FAnimObjectVersion::GUID, FAnimObjectVersion::StoreMarkerNamesOnSkeleton},
 };
+constexpr FCustomVersion DeltaForceMobileCustomVersions[] = {
+    {FAnimObjectVersion::GUID, FAnimObjectVersion::StoreMarkerNamesOnSkeleton},
+};
 constexpr FCustomVersion BlackMythWukongCustomVersions[] = {
     {FPropertyBagCustomVersion::GUID, FPropertyBagCustomVersion::NestedContainerTypes},
     {FUE5MainStreamObjectVersion::GUID, FUE5MainStreamObjectVersion::UseTriangleMeshBVH},
@@ -609,6 +613,8 @@ std::span<const FCustomVersion> GetUnversionedCustomVersions(EGame Game) {
         return DarkPicturesAnthologyCustomVersions;
     case EGame::GAME_DeltaForce:
         return DeltaForceCustomVersions;
+    case EGame::GAME_DeltaForceMobile:
+        return DeltaForceMobileCustomVersions;
     case EGame::GAME_BlackMythWukong:
         return BlackMythWukongCustomVersions;
     case EGame::GAME_Aion2:

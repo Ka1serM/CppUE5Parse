@@ -18,6 +18,9 @@ namespace ue5parse::runtime {
 
 FProperty* CreatePropertyFromMappings(FName Name, const ue5parse::PropertyType& Type, int32 ArrayDim, FFieldVariant Owner);
 
+//! PUBG: New State saves the fields of many classes in binary form after the tagged properties.
+void SerializeNewStateFields(UObject& Object, FArchive& Ar);
+
 void SetPendingIdentity(UObjectBase* Object, UClass* Class, UObject* Outer, FName Name, EObjectFlags Flags);
 
 //! Recursive: loads nest. A thread lets it go while it reads and while it waits for an object that another thread loads.

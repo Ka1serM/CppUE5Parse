@@ -145,6 +145,8 @@ enum EClassCastFlags : uint64 {
     CASTCLASS_FClassPtrProperty = 0x0040000000000000,
     CASTCLASS_FLargeWorldCoordinatesRealProperty = 0x0080000000000000,
     CASTCLASS_FOptionalProperty = 0x0100000000000000,
+    CASTCLASS_FUtf8StrProperty = 0x1000000000000000,
+    CASTCLASS_FAnsiStrProperty = 0x2000000000000000,
 };
 
 enum EPropertyFlags : uint64 {

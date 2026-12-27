@@ -20,6 +20,8 @@ public:
     void EnumerateSourceStrings(const std::function<bool(const FString&, const FString&)>& InEnumerator) const;
 
 private:
+    void SerializeDeltaForceEntries(FArchive& Ar);
+
     FString TableNamespace;
     std::unordered_map<std::string, FString> KeysToEntries;
 };

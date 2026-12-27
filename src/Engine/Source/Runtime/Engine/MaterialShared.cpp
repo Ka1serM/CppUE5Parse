@@ -2,6 +2,7 @@
 
 #include <utility>
 
+#include "Engine/Source/Runtime/Core/Serialization/ArchiveProxy.h"
 #include "Engine/Source/Runtime/Core/UObject/DevObjectVersion.h"
 #include "Engine/Source/Runtime/CoreUObject/Serialization/BulkData.h"
 #include "Engine/Source/Runtime/Engine/Materials/MaterialUniformExpressions.h"
@@ -137,6 +138,13 @@ void Unfreeze(FMemoryImageReader& Reader, FRHIUniformBufferLayoutInitializer& Va
     Value.RenderTargetsOffset = Reader.Read<uint16>();
     Value.StaticSlot = Reader.Read<uint8>();
     Value.BindingFlags = Reader.Read<uint8>();
+    //! UE 5.5 packs the flags into ERHIUniformBufferFlags.
+    if (Reader.GetGame() >= EGame::GAME_UE5_5 || Reader.GetGame() == EGame::GAME_SilverPalace) {
+        const uint8 Flags = Reader.Read<uint8>();
+        Value.bNoEmulatedUniformBuffer = (Flags & 1u) != 0u;
+        Value.bHasNonGraphOutputs = (Flags & 4u) != 0u;
+        return;
+    }
     Value.bHasNonGraphOutputs = Reader.Read<uint8>() != 0u;
     Value.bNoEmulatedUniformBuffer = Reader.Read<uint8>() != 0u;
 }
@@ -461,7 +469,7 @@ void ReadStrataOutput(FMemoryImageReader& Reader, FStrataMaterialCompilationOutp
 void Unfreeze(FMemoryImageReader& Reader, FMaterialCompilationOutput& Value) {
     const EGame Game = Reader.GetGame();
     Reader.ReadStruct(Value.UniformExpressionSet);
-    if (Game >= EGame::GAME_UE5_5)
+    if (Game >= EGame::GAME_UE5_5 || Game == EGame::GAME_SilverPalace)
         Reader.SkipArray();
     Value.UsedSceneTextures = Game >= EGame::GAME_UE5_9 ? Reader.Read<uint64>() : Reader.Read<uint32>();
     if (Game >= EGame::GAME_UE5_3) {
@@ -497,6 +505,8 @@ void Unfreeze(FMemoryImageReader& Reader, FMaterialShaderMapContent& Value) {
                          Target->ReadStruct(MeshShaderMap);
                      });
     Reader.ReadStruct(Value.MaterialCompilationOutput);
+    if (Reader.GetGame() == EGame::GAME_SilverPalace)
+        Reader.Skip(8);
     if (Reader.GetGame() >= EGame::GAME_UE5_8)
         Value.ShaderContentHash = Reader.Read<FShaderHash>();
     else
@@ -529,7 +539,8 @@ void FMaterialShaderMapId::Serialize(FArchive& Ar) {
         Ar << CookedShaderMapIdHash.emplace<uint64>();
     else
         Ar << CookedShaderMapIdHash.emplace<FSHAHash>();
-    Ar << LayoutParams;
+    if (Game != EGame::GAME_DeltaForceMobile)
+        Ar << LayoutParams;
 }
 
 namespace {
@@ -576,9 +587,8 @@ void SkipLegacyTypeDependencies(FArchive& Ar, int32 ExtraSize) {
 void ReadLegacyCompilationFlags(FArchive& Ar, FMaterialCompilationOutput& Value) {
     const EGame Game = Ar.GetGame();
     bool bUnused = false;
-    if (Game >= EGame::GAME_UE4_20) {
+    if (Game >= EGame::GAME_UE4_20)
         Ar.SkipBytes(2 * static_cast<int64>(sizeof(uint8)) + 2 * static_cast<int64>(sizeof(uint16)));
-    }
     if (Ar.UEVer() >= EUnrealEngineObjectUE4Version::PURGED_FMATERIAL_COMPILE_OUTPUTS)
         Ar << bUnused;
     Ar << Value.bNeedsSceneTextures << Value.bUsesEyeAdaptation << Value.bModifiesMeshPosition;
@@ -621,8 +631,8 @@ void SerializeLegacyCompilationOutput(FArchive& Ar, FMaterialCompilationOutput& 
 void SkipLegacyStaticParameterSet(FArchive& Ar) {
     SkipLegacyStaticParameters(Ar, 1, 0);
     SkipLegacyStaticParameters(Ar, 4, 0);
-    const bool bWeightBasedBlend =
-        Ar.CustomVerAtLeast(FFortniteMainBranchObjectVersion::GUID, FFortniteMainBranchObjectVersion::StaticParameterTerrainLayerWeightBlendType, EGame::GAME_UE4_20);
+    const bool bWeightBasedBlend = Ar.CustomVerAtLeast(FFortniteMainBranchObjectVersion::GUID,
+                                                       FFortniteMainBranchObjectVersion::StaticParameterTerrainLayerWeightBlendType, EGame::GAME_UE4_20);
     SkipLegacyStaticParameters(Ar, bWeightBasedBlend ? 1 : 0, 1);
     if (!Ar.CustomVerAtLeast(FReleaseObjectVersion::GUID, FReleaseObjectVersion::MaterialLayersParameterSerializationRefactor, EGame::GAME_UE4_19))
         return;
@@ -717,6 +727,9 @@ void FMaterialShaderMap::Serialize(FArchive& Ar) {
         return;
     }
     ShaderMapId.Serialize(Ar);
+    //! CUE4Parse does not read the shader maps of Delta Force Mobile, which have another layout.
+    if (Ar.GetGame() == EGame::GAME_DeltaForceMobile)
+        return;
     //! UE 4 writes the layout of the frozen shader map only in the shader map id.
     if (Ar.GetGame() < EGame::GAME_UE5_0)
         LayoutParameters = ShaderMapId.LayoutParams;
@@ -741,32 +754,23 @@ void FMaterialResource::SerializeInlineShaderMap(FArchive& Ar) {
 
 namespace {
 
-class FMaterialResourceProxyReader : public FArchive {
+class FMaterialResourceProxyReader : public FArchiveProxy {
 public:
-    explicit FMaterialResourceProxyReader(FArchive& InInnerArchive) : InnerArchive(InInnerArchive) {
-        CopyStateFrom(InInnerArchive);
+    explicit FMaterialResourceProxyReader(FArchive& InInnerArchive) : FArchiveProxy(InInnerArchive) {
         Initialize();
-        OffsetToFirstResource = InnerArchive.Tell();
+        OffsetToFirstResource = Tell();
     }
 
-    void Serialize(void* Data, int64 Length) override {
-        InnerArchive.Serialize(Data, Length);
-        TakeInnerError();
-    }
-    int64 Tell() const override { return InnerArchive.Tell(); }
-    int64 GetCookedPosition() const override { return InnerArchive.Tell() - OffsetToFirstResource; }
-    int64 TotalSize() const override { return InnerArchive.TotalSize(); }
-    void Seek(int64 InPos) override {
-        InnerArchive.Seek(InPos);
-        TakeInnerError();
-    }
-    std::span<const std::byte> ReadView(int64 Length) override {
-        std::span<const std::byte> View = InnerArchive.ReadView(Length);
-        TakeInnerError();
-        return View;
+    int64 GetCookedPosition() const override { return Tell() - OffsetToFirstResource; }
+
+    void SeekToResourceEnd(int32 ResourceIndex) {
+        if (ResourceIndex + 1 >= ResourceOffsets.Num())
+            SetError(ErrorCode::InvalidData, "FMaterialResourceProxyReader.ResourceIndex");
+        else
+            Seek(OffsetToFirstResource + ResourceOffsets[ResourceIndex + 1]);
     }
 
-    using FArchive::operator<<;
+    using FArchiveProxy::operator<<;
     FArchive& operator<<(FName& Name) override {
         int32 NameIdx = 0;
         int32 InstNum = 0;
@@ -788,11 +792,6 @@ private:
         uint8 QualityLevel = 0u;
     };
 
-    void TakeInnerError() {
-        if (InnerArchive.IsError())
-            SetError(InnerArchive.GetError().code, InnerArchive.GetError().where);
-    }
-
     void Initialize() {
         int32 NumNames = ReadCount(4);
         Names.Empty(NumNames);
@@ -808,16 +807,20 @@ private:
             *this << Loc.Offset << Loc.FeatureLevel << Loc.QualityLevel;
             if (Index == 0 && Loc.Offset != 0u)
                 SetError(ErrorCode::InvalidData, "FMaterialResourceProxyReader.Locs");
+            //! Delta Force Mobile adds the shader platform to each location.
+            if (GetGame() == EGame::GAME_DeltaForceMobile)
+                SkipBytes(1);
+            ResourceOffsets.Add(Loc.Offset);
         }
         if (GetGame() == EGame::GAME_ArenaBreakoutInfinite || GetGame() == EGame::GAME_ArenaBreakoutMobile || GetGame() == EGame::GAME_MonsterHunterOutlanders)
             SkipBytes(NumLocs);
         if (GetGame() == EGame::GAME_RocoKingdomWorld)
             SkipBytes(static_cast<int64>(NumLocs) * 5);
-        Read<int32>();
+        ResourceOffsets.Add(Read<uint32>());
     }
 
-    FArchive& InnerArchive;
     TArray<FName> Names;
+    TArray<uint32> ResourceOffsets;
     int64 OffsetToFirstResource = 0;
 };
 
@@ -827,10 +830,12 @@ namespace {
 
 void SerializeProxiedShaderMaps(FArchive& Ar, FArchive& Source, int32 NumLoadedResources, TArray<FMaterialResource>& OutLoadedResources) {
     FMaterialResourceProxyReader ResourceAr(Source);
-    for (int32 ResourceIndex = 0; ResourceIndex < NumLoadedResources && !ResourceAr.IsError(); ++ResourceIndex)
+    for (int32 ResourceIndex = 0; ResourceIndex < NumLoadedResources && !ResourceAr.IsError(); ++ResourceIndex) {
         OutLoadedResources[OutLoadedResources.AddDefaulted()].SerializeInlineShaderMap(ResourceAr);
-    if (ResourceAr.IsError())
-        Ar.SetError(ResourceAr.GetError().code, ResourceAr.GetError().where);
+        if (Ar.GetGame() == EGame::GAME_DeltaForceMobile)
+            ResourceAr.SeekToResourceEnd(ResourceIndex);
+    }
+    ResourceAr.ReportErrorTo(Ar);
 }
 
 }

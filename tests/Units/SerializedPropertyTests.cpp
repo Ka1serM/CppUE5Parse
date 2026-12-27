@@ -367,3 +367,25 @@ TEST(serializedPropertiesSkipStructsInsideAValueThatIsNotATaggedStruct) {
     CHECK(store.Num() == 0);
     CHECK(store.FindChild(materialLayers, 0) == nullptr);
 }
+
+TEST(narrowStringPropertiesHaveNoTerminator) {
+    Writer data;
+    data.put<std::int32_t>(2);
+    data.put<std::uint8_t>('a');
+    data.put<std::uint8_t>(0xe9);
+    data.put<std::int32_t>(3);
+    data.put<std::uint8_t>('b');
+    data.put<std::uint8_t>(0xc3);
+    data.put<std::uint8_t>(0xa9);
+    rt::FMemoryReaderView ar(data.bytes);
+    rt::FAnsiStrProperty ansi(rt::FFieldVariant(), rt::FName("Ansi"));
+    rt::FUtf8StrProperty utf8(rt::FFieldVariant(), rt::FName("Utf8"));
+    rt::FString ansiValue;
+    rt::FString utf8Value;
+    ansi.SerializeItem(ar, &ansiValue);
+    utf8.SerializeItem(ar, &utf8Value);
+    REQUIRE(!ar.IsError());
+    CHECK(ansiValue.ToUtf8() == "a\xc3\xa9");
+    CHECK(utf8Value.ToUtf8() == "b\xc3\xa9");
+    CHECK(ar.AtEnd());
+}

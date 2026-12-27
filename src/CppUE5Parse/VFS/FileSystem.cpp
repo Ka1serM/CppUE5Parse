@@ -1106,6 +1106,18 @@ bool isMogName(std::string_view name) {
     return endsWithIgnoreCase(name, ".mog");
 }
 
+template <class File>
+Result<void> addArchiveFiles(MountedArchive& archive, std::span<const File> files) {
+    DirectoryBuilder builder(archive.tree, *archive.storage);
+    for (std::size_t i = 0; i < files.size(); i++) {
+        Result<void> added = addLegacyFile(builder, files[i].path, static_cast<std::uint32_t>(i));
+        if (!added)
+            return added;
+    }
+    archive.tree.fileNames.shrink_to_fit();
+    return {};
+}
+
 Result<MountedArchive> mountMog(std::unique_ptr<FileSource>& source, MountInput& input) {
     const Decompressor* zstd = input.codecs.find(FName("Zstd"));
     if (zstd == nullptr)
@@ -1119,14 +1131,34 @@ Result<MountedArchive> mountMog(std::unique_ptr<FileSource>& source, MountInput&
     if (!opened)
         return std::unexpected(opened.error());
     archive.mog = std::move(*opened);
-    DirectoryBuilder builder(archive.tree, *archive.storage);
-    std::span<const MogFile> files = archive.mog->getFiles();
-    for (std::size_t i = 0; i < files.size(); i++) {
-        Result<void> added = addLegacyFile(builder, files[i].path, static_cast<std::uint32_t>(i));
-        if (!added)
-            return std::unexpected(added.error());
-    }
-    archive.tree.fileNames.shrink_to_fit();
+    Result<void> added = addArchiveFiles(archive, archive.mog->getFiles());
+    if (!added)
+        return std::unexpected(added.error());
+    return archive;
+}
+
+//! Cinder City keeps some of its files in encrypted .zip archives next to the paks.
+bool isCinderCityName(std::string_view name, EGame game) {
+    return game == EGame::GAME_CinderCity && endsWithIgnoreCase(name, ".zip");
+}
+
+Result<MountedArchive> mountCinderCity(std::unique_ptr<FileSource>& source, MountInput& input) {
+    const Decompressor* deflate = input.codecs.find(FName("Deflate"));
+    if (deflate == nullptr)
+        return fail(ErrorCode::UnknownCompression, "readArchives.cinderCityDeflate");
+    MountedArchive archive;
+    archive.storage = std::make_unique<Arena>();
+    archive.name = archive.storage->copy(source->getName());
+    archive.kind = ArchiveKind::CinderCity;
+    archive.priority = getReadOrder(archive.name);
+    Result<std::unique_ptr<CinderCityArchive>> opened = openCinderCityArchive(std::move(source), *deflate, *archive.storage);
+    if (!opened)
+        return std::unexpected(opened.error());
+    archive.cinderCity = std::move(*opened);
+    archive.tree.mountPoint = archive.storage->copy(archive.cinderCity->getMountPoint());
+    Result<void> added = addArchiveFiles(archive, archive.cinderCity->getFiles());
+    if (!added)
+        return std::unexpected(added.error());
     return archive;
 }
 
@@ -1172,7 +1204,7 @@ Result<ArchiveSet> readArchives(std::vector<std::unique_ptr<FileSource>> sources
             continue;
         }
         index.add(name, i);
-        if (endsWithIgnoreCase(name, ".utoc") || isPakName(name, game) || isMogName(name))
+        if (endsWithIgnoreCase(name, ".utoc") || isPakName(name, game) || isMogName(name) || isCinderCityName(name, game))
             roots.push_back(i);
     }
     if (hasTheiaEncryption(game)) {
@@ -1195,6 +1227,8 @@ Result<ArchiveSet> readArchives(std::vector<std::unique_ptr<FileSource>> sources
         }
         if (isMogName(rootFiles[i]->getName()))
             results[i] = mountMog(rootFiles[i], input);
+        else if (isCinderCityName(rootFiles[i]->getName(), game))
+            results[i] = mountCinderCity(rootFiles[i], input);
         else if (isPakName(rootFiles[i]->getName(), game))
             results[i] = mountPak(rootFiles[i], input);
         else
@@ -1462,6 +1496,8 @@ std::uint64_t FileSystem::getFileSize(const FileEntry& file) const {
     const MountedArchive& archive = set.archives[file.archive];
     if (archive.mog != nullptr)
         return archive.mog->getFileSize(file.chunk);
+    if (archive.cinderCity != nullptr)
+        return archive.cinderCity->getFileSize(file.chunk);
     if (archive.kind == ArchiveKind::Loose)
         return archive.looseFiles[file.chunk]->getSize();
     if (archive.pak != nullptr)
@@ -1473,6 +1509,8 @@ Result<void> FileSystem::readFile(const FileEntry& file, std::uint64_t offset, s
     const MountedArchive& archive = set.archives[file.archive];
     if (archive.mog != nullptr)
         return archive.mog->read(file.chunk, offset, output, stop);
+    if (archive.cinderCity != nullptr)
+        return archive.cinderCity->read(file.chunk, offset, output, stop);
     if (archive.kind == ArchiveKind::Loose) {
         if (stop.stop_requested())
             return fail(ErrorCode::Cancelled, "FileSystem.readFile");

@@ -5,6 +5,8 @@
 #include <cstring>
 #include <vector>
 
+#include "CppUE5Parse/Crypto/ChaCha.h"
+
 namespace ue5parse {
 
 namespace {
@@ -77,8 +79,8 @@ constexpr std::array<CipherSpec, 31> cipherSpecs = {{
     {0xF00101AAF0B9CB84, K::Full, N::SalsaSeed345012, 0, 6, C::ProSpiSalsaRorPremixed, 6},
 }};
 
-using State = std::array<std::uint32_t, 16>;
-using Block = std::array<std::byte, blockSize>;
+using State = ChaChaState;
+using Block = ChaChaBlock;
 
 std::uint32_t readWord(std::span<const std::byte> bytes, std::size_t word) {
     std::uint32_t value;
@@ -209,34 +211,6 @@ void xorStream(std::span<std::byte> payload, State& state, std::size_t counterLo
     }
 }
 
-void quarterRound(State& x, std::size_t a, std::size_t b, std::size_t c, std::size_t d) {
-    x[a] += x[b];
-    x[d] = std::rotl(x[d] ^ x[a], 16);
-    x[c] += x[d];
-    x[b] = std::rotl(x[b] ^ x[c], 12);
-    x[a] += x[b];
-    x[d] = std::rotl(x[d] ^ x[a], 8);
-    x[c] += x[d];
-    x[b] = std::rotl(x[b] ^ x[c], 7);
-}
-
-void chaChaBlock(const State& state, std::uint32_t rounds, Block& block) {
-    State working = state;
-    for (std::uint32_t i = 0; i < rounds; i += 2) {
-        quarterRound(working, 0, 4, 8, 12);
-        quarterRound(working, 1, 5, 9, 13);
-        quarterRound(working, 2, 6, 10, 14);
-        quarterRound(working, 3, 7, 11, 15);
-        quarterRound(working, 0, 5, 10, 15);
-        quarterRound(working, 1, 6, 11, 12);
-        quarterRound(working, 2, 7, 8, 13);
-        quarterRound(working, 3, 4, 9, 14);
-    }
-    for (std::size_t i = 0; i < working.size(); i++)
-        working[i] += state[i];
-    writeWords(working, block);
-}
-
 void decryptChaCha(std::span<std::byte> payload, std::span<const std::byte> trailer, const AesKey& key, const CipherSpec& spec) {
     State state{};
     setConstants(state);
@@ -258,7 +232,7 @@ void decryptChaCha(std::span<std::byte> payload, std::span<const std::byte> trai
         state[15] = readWord(trailer, word + 1);
         break;
     }
-    xorStream(payload, state, 12, 13, [&](const State& current, Block& block) { chaChaBlock(current, spec.rounds, block); });
+    xorStream(payload, state, 12, 13, [&](const State& current, Block& block) { makeChaChaBlock(current, spec.rounds, block); });
 }
 
 void buildCustomPermutedState(State& state, std::span<const std::byte> trailer, const AesKey& key, const CipherSpec& spec) {
@@ -348,9 +322,8 @@ void customPermutedBlock(const State& state, std::uint32_t rounds, Block& block)
         v12 = v50 ^ ror(v13 + v14, 19);
         v64 = v29 ^ ror(v12 + v13, 14);
     }
-    const State output = {state[0] + v17, v61 + state[13], state[10] + v59, state[7] + v58, state[4] + v63, state[1] + v10,
-                          state[14] + v60, state[11] + v57, state[8] + v9, state[5] + v62, state[2] + v11, state[15] + v15,
-                          state[12] + v14, state[9] + v13, state[6] + v12, state[3] + v64};
+    const State output = {state[0] + v17, v61 + state[13], state[10] + v59, state[7] + v58,  state[4] + v63,  state[1] + v10, state[14] + v60, state[11] + v57,
+                          state[8] + v9,  state[5] + v62,  state[2] + v11,  state[15] + v15, state[12] + v14, state[9] + v13, state[6] + v12,  state[3] + v64};
     writeWords(output, block);
 }
 
@@ -410,9 +383,8 @@ void customPermutedAltBlock(const State& state, std::uint32_t rounds, Block& blo
         v89 = v25 ^ ror(v15 + v16, 19);
         v12 = v33 ^ ror(v15 + v89, 14);
     }
-    const State output = {state[0] + v20, v88 + state[13], state[10] + v85, state[7] + v84, state[4] + v13, state[1] + v87,
-                          state[14] + v18, state[11] + v83, state[8] + v9, state[5] + v14, state[2] + v11, state[15] + v86,
-                          state[12] + v16, state[9] + v15, state[6] + v89, state[3] + v12};
+    const State output = {state[0] + v20, v88 + state[13], state[10] + v85, state[7] + v84,  state[4] + v13,  state[1] + v87, state[14] + v18, state[11] + v83,
+                          state[8] + v9,  state[5] + v14,  state[2] + v11,  state[15] + v86, state[12] + v16, state[9] + v15, state[6] + v89,  state[3] + v12};
     writeWords(output, block);
 }
 

@@ -3,42 +3,21 @@
 #include <any>
 #include <memory>
 
-#include "Engine/Source/Runtime/Core/Serialization/Archive.h"
+#include "Engine/Source/Runtime/Core/Serialization/ArchiveProxy.h"
 
 namespace ue5parse::runtime::Chaos {
 
 //! Shares each object between the pointers that store its tag, as UE's FChaosArchiveContext does.
-class FChaosArchive : public FArchive {
+class FChaosArchive : public FArchiveProxy {
 public:
-    explicit FChaosArchive(FArchive& InInnerArchive);
-
-    void Serialize(void* Data, int64 Length) override;
-    int64 Tell() const override { return InnerArchive.Tell(); }
-    int64 TotalSize() const override { return InnerArchive.TotalSize(); }
-    void Seek(int64 InPos) override;
-    std::span<const std::byte> ReadView(int64 Length) override;
-    int64 GetCookedPosition() const override { return InnerArchive.GetCookedPosition(); }
-    int64 GetExportChunkPosition() const override { return InnerArchive.GetExportChunkPosition(); }
-    FLinkerLoad* GetLinker() override { return InnerArchive.GetLinker(); }
-    FUnknownProperties* GetUnknownProperties() override { return InnerArchive.GetUnknownProperties(); }
-
-    using FArchive::operator<<;
-    FArchive& operator<<(FName& Value) override;
-    FArchive& operator<<(UObject*& Value) override;
-    FArchive& operator<<(FObjectPtr& Value) override;
-    FArchive& operator<<(FSoftObjectPath& Value) override;
-    FArchive& operator<<(FSoftObjectPtr& Value) override;
-    FArchive& operator<<(FWeakObjectPtr& Value) override;
+    using FArchiveProxy::FArchiveProxy;
 
     template <class T>
     void SerializePtr(std::shared_ptr<T>& Obj);
-    void ReportErrorTo(FArchive& Ar) const;
 
 private:
     bool SerializeTag(int32& Tag);
-    void TakeInnerError();
 
-    FArchive& InnerArchive;
     TArray<std::any> TagToObject;
 };
 

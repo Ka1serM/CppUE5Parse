@@ -14,6 +14,7 @@
 #include "CppUE5Parse/Core/Arena.h"
 #include "CppUE5Parse/Core/Result.h"
 #include "CppUE5Parse/Crypto/Decryptor.h"
+#include "CppUE5Parse/GameTypes/CinderCity/CinderCityArchive.h"
 #include "CppUE5Parse/GameTypes/MarchOfGiants/MogArchive.h"
 #include "CppUE5Parse/IO/FileSource.h"
 #include "CppUE5Parse/VFS/IoStore.h"
@@ -21,7 +22,7 @@
 
 namespace ue5parse {
 
-enum class ArchiveKind : std::uint8_t { IoStore, Pak, Mog, Loose };
+enum class ArchiveKind : std::uint8_t { IoStore, Pak, Mog, CinderCity, Loose };
 
 struct ArchiveProblem {
     std::string_view name;
@@ -57,6 +58,7 @@ struct MountedArchive {
     std::unique_ptr<IoStoreContainer> ioStore;
     std::unique_ptr<PakFile> pak;
     std::unique_ptr<MogArchive> mog;
+    std::unique_ptr<CinderCityArchive> cinderCity;
     std::vector<std::unique_ptr<FileSource>> looseFiles;
     DirectoryTree tree;
 };

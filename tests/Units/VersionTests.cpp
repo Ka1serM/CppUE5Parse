@@ -54,6 +54,9 @@ TEST(parseGameNamesAndVersions) {
     CHECK(parseGame("GAME_RocketLeague") == EGame::GAME_RocketLeague);
     CHECK(parseGame("3.5") == std::nullopt);
     CHECK(parseGame("3.0") == EGame::GAME_UE3_0);
+    CHECK(parseGame("6.0") == EGame::GAME_UE6_0);
+    CHECK(parseGame("6.1") == std::nullopt);
+    CHECK(parseGame("7.0") == std::nullopt);
     CHECK(parseGame("5.") == std::nullopt);
     CHECK(parseGame("5") == std::nullopt);
     CHECK(parseGame("5.3x") == std::nullopt);

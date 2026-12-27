@@ -507,15 +507,16 @@ UObject* FindNativeScriptObject(const FString& PackageName, const TArray<FString
     if (ObjectNames.Num() == 0)
         return FindPackage(PackageName);
     FName First = MakeName(ObjectNames[0]);
-    UObject* Object = FindNativeClass(First);
+    UObject* Object = nullptr;
+    if (ObjectNames[0].StartsWith(FString("Default__"), ESearchCase::CaseSensitive))
+        if (UClass* Class = FindNativeClass(MakeName(ObjectNames[0].Mid(9))))
+            Object = Class->GetDefaultObject();
+    if (Object == nullptr)
+        Object = FindNativeClass(First);
     if (Object == nullptr)
         Object = FindNativeStruct(First);
     if (Object == nullptr)
         Object = FindNativeEnum(First);
-    if (Object == nullptr && ObjectNames[0].StartsWith(FString("Default__"), ESearchCase::CaseSensitive)) {
-        if (UClass* Class = FindNativeClass(MakeName(ObjectNames[0].Mid(9))))
-            Object = Class->GetDefaultObject();
-    }
     for (int32 i = 1; Object != nullptr && i < ObjectNames.Num(); i++) {
         FName Name = MakeName(ObjectNames[i]);
         UObject* Child = StaticFindObjectFast(nullptr, Object, Name);

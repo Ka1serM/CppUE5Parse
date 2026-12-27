@@ -31,9 +31,19 @@ std::optional<GuessedMapTypes> guessDaysGoneMap(std::string_view name) {
 }
 
 std::optional<GuessedMapTypes> guessStateOfDecay2Map(std::string_view name) {
-    constexpr std::array<std::string_view, 13> nameStructMaps = {
-        "ThreadsByName",     "Conversations",    "Scenes",          "BuffDefs", "CastingMap", "CriticalMissionMap", "ObjectivesMap", "PhaseEventMap",
-        "ArcMissionEventIndices", "RequirementsMap", "CookedComponentInstancingData", "CollectionEntryCache", "Characters"};
+    constexpr std::array<std::string_view, 13> nameStructMaps = {"ThreadsByName",
+                                                                 "Conversations",
+                                                                 "Scenes",
+                                                                 "BuffDefs",
+                                                                 "CastingMap",
+                                                                 "CriticalMissionMap",
+                                                                 "ObjectivesMap",
+                                                                 "PhaseEventMap",
+                                                                 "ArcMissionEventIndices",
+                                                                 "RequirementsMap",
+                                                                 "CookedComponentInstancingData",
+                                                                 "CollectionEntryCache",
+                                                                 "Characters"};
     constexpr std::array<std::string_view, 2> objectStructMaps = {"PrimitiveComponentToSampleResourceId", "FacilitySlotToSampleResourceId"};
     constexpr std::array<std::string_view, 2> objectObjectMaps = {"SearchableMaterials", "InteractableMaterials"};
     constexpr std::array<std::string_view, 4> enumTextMaps = {"GameModeDescriptors", "ZombieTextNameStructs", "ZombieTextNameAlternatesStructs",
@@ -59,8 +69,8 @@ std::optional<GuessedMapTypes> guessStateOfDecay2Map(std::string_view name) {
 
 std::string_view guessDuneAwakeningSetStruct(std::string_view name) {
     constexpr std::array<std::string_view, 10> stringEnumSets = {
-        "AllowedItems",        "RequiredProductionTypes", "m_SupportedProductionTypes", "m_ActionsOnReceive", "m_DesiredInputContexts",
-        "m_SupportedFuelTypes", "m_MapMarkersToCount",    "m_ValidContactGroups",       "m_Placeables",       "m_Buildables"};
+        "AllowedItems",         "RequiredProductionTypes", "m_SupportedProductionTypes", "m_ActionsOnReceive", "m_DesiredInputContexts",
+        "m_SupportedFuelTypes", "m_MapMarkersToCount",     "m_ValidContactGroups",       "m_Placeables",       "m_Buildables"};
     constexpr std::array<std::string_view, 3> tagSets = {"CharacterStateTags", "PrereqModuleTags_Or", "PrereqModuleTags_And"};
     if (isOneOf(name, stringEnumSets))
         return "StringEnumValue";
@@ -203,7 +213,12 @@ std::string_view guessSetStructType(EGame game, std::string_view propertyName) {
             return "Guid";
         break;
     case EGame::GAME_NeedForSpeedMobile:
-        if (propertyName == "ReferencedAssetsPath" || propertyName == "ReferencedMeshMergeAssets" || propertyName == "FilterWhiteList" || propertyName == "Paths")
+        if (propertyName == "ReferencedAssetsPath" || propertyName == "ReferencedMeshMergeAssets" || propertyName == "FilterWhiteList"
+            || propertyName == "Paths")
+            return "SoftObjectPath";
+        break;
+    case EGame::GAME_DeltaForceMobile:
+        if (propertyName == "ClientSupportInstantBulletBP")
             return "SoftObjectPath";
         break;
     case EGame::GAME_DuneAwakening:

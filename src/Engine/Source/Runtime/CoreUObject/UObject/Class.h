@@ -68,6 +68,7 @@ public:
     virtual void InitializeStruct(void* Dest, int32 ArrayDim = 1) const;
     virtual void DestroyStruct(void* Dest, int32 ArrayDim = 1) const;
     void SerializeTaggedProperties(FArchive& Ar, uint8* Data) const;
+    void SerializeVersionedTaggedProperties(FArchive& Ar, uint8* Data) const;
     void SerializeBin(FArchive& Ar, void* Data) const;
     void SerializeRawProperties(FArchive& Ar, void* Data, std::span<const FRawPropertyRange> Ranges = {},
                                 ERawPropertyFlags Flags = RAW_RawValues | RAW_SuperStructs) const;
@@ -105,7 +106,6 @@ private:
     void SerializeChildArray(FArchive& Ar);
     void SerializeProperties(FArchive& Ar);
     void SerializeUnversionedProperties(FArchive& Ar, uint8* Data) const;
-    void SerializeVersionedTaggedProperties(FArchive& Ar, uint8* Data) const;
     bool LoadTaggedProperty(FArchive& Ar, const FPropertyTag& Tag, uint8* Data) const;
 };
 

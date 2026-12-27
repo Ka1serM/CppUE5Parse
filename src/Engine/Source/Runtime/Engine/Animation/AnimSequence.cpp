@@ -3,13 +3,13 @@
 #include <cmath>
 
 #include "Engine/Source/Runtime/Core/UObject/DevObjectVersion.h"
+#include "Engine/Source/Runtime/CoreUObject/UObject/UObjectGlobals.h"
+#include "Engine/Source/Runtime/CoreUObject/UObject/UnknownProperties.h"
 #include "Engine/Source/Runtime/Engine/Animation/AnimBoneCompressionSettings.h"
 #include "Engine/Source/Runtime/Engine/Animation/AnimCompress.h"
 #include "Engine/Source/Runtime/Engine/Animation/AnimCurveCompressionSettings.h"
 #include "Engine/Source/Runtime/Engine/Animation/Skeleton.h"
 #include "Engine/Source/Runtime/Engine/Animation/SkeletonRemapping.h"
-#include "Engine/Source/Runtime/CoreUObject/UObject/UObjectGlobals.h"
-#include "Engine/Source/Runtime/CoreUObject/UObject/UnknownProperties.h"
 #include "Engine/Source/Runtime/Engine/EngineUtils.h"
 
 namespace ue5parse::runtime {
@@ -23,12 +23,15 @@ void UAnimSequence::Serialize(FArchive& Ar) {
     if (BoneCompressionSettings == nullptr && Ar.GetGame() == EGame::GAME_RogueCompany)
         BoneCompressionSettings =
             LoadObject<UAnimBoneCompressionSettings>(nullptr, FString("/Game/Animation/KSAnimBoneCompressionSettings.KSAnimBoneCompressionSettings"));
+    if (CurveCompressionSettings == nullptr && Ar.GetGame() == EGame::GAME_DeltaForceMobile)
+        CurveCompressionSettings = LoadObject<UAnimCurveCompressionSettings>(
+            nullptr, FString("/Engine/Animation/DefaultAnimCurveCompressionSettings.DefaultAnimCurveCompressionSettings"));
     //! Suicide Squad uses its own format for the compressed data.
     if (Ar.GetGame() == EGame::GAME_SuicideSquad) {
         Ar.SkipBytes(Ar.GetRemaining());
         return;
     }
-    if (Ar.GetGame() == EGame::GAME_DaysGone)
+    if (Ar.GetGame() == EGame::GAME_DaysGone || Ar.GetGame() == EGame::GAME_SeaOfThieves)
         Ar.SkipBytes(static_cast<int64>(RawCurveData.FloatCurves.Num()) * 2);
     FStripDataFlags StripFlags(Ar);
     if (!StripFlags.IsEditorDataStripped()) {
@@ -271,8 +274,8 @@ void UAnimSequence::GetBoneTransform(FTransform& OutAtom, const FSkeletonPoseBon
     if (!CompressedData.IsValid() || Skeleton == nullptr)
         return;
     const FFrameRate& Rate = PlatformTargetFrameRate.Default;
-    FAnimSequenceDecompressionContext DecompContext(Rate, NumberOfFramesOf(Rate, GetPlayLength()), Interpolation, GetRetargetTransformsSourceName(), CompressedData,
-                                                    Skeleton->GetRefLocalPoses(), Skeleton, IsValidAdditive());
+    FAnimSequenceDecompressionContext DecompContext(Rate, NumberOfFramesOf(Rate, GetPlayLength()), Interpolation, GetRetargetTransformsSourceName(),
+                                                    CompressedData, Skeleton->GetRefLocalPoses(), Skeleton, IsValidAdditive());
     DecompContext.Seek(ExtractionContext.CurrentTime);
     const int32 TrackIndex = CompressedData.GetTrackIndexFromSkeletonIndex(BoneIndex.GetInt());
     if (TrackIndex != INDEX_NONE)

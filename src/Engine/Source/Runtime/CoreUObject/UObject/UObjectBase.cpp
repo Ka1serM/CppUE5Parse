@@ -60,7 +60,50 @@ const StructSchema* FindSchema(FName Name) {
     return Registry.Provider ? Registry.Provider->getMappings().findStruct(Name) : nullptr;
 }
 
-const char* const IntrinsicClassNames[] = {"Object", "Field", "Struct", "ScriptStruct", "Function", "DelegateFunction", "SparseDelegateFunction", "Class", "Enum", "Package", "Interface", "Property", "NumericProperty", "ByteProperty", "Int8Property", "Int16Property", "IntProperty", "Int64Property", "UInt16Property", "UInt32Property", "UInt64Property", "FloatProperty", "DoubleProperty", "BoolProperty", "ObjectPropertyBase", "ObjectProperty", "WeakObjectProperty", "LazyObjectProperty", "SoftObjectProperty", "ClassProperty", "SoftClassProperty", "InterfaceProperty", "NameProperty", "StrProperty", "TextProperty", "ArrayProperty", "MapProperty", "SetProperty", "StructProperty", "DelegateProperty", "MulticastDelegateProperty", "MulticastInlineDelegateProperty", "MulticastSparseDelegateProperty", "EnumProperty"};
+const char* const IntrinsicClassNames[] = {"Object",
+                                           "Field",
+                                           "Struct",
+                                           "ScriptStruct",
+                                           "Function",
+                                           "DelegateFunction",
+                                           "SparseDelegateFunction",
+                                           "Class",
+                                           "Enum",
+                                           "Package",
+                                           "Interface",
+                                           "Property",
+                                           "NumericProperty",
+                                           "ByteProperty",
+                                           "Int8Property",
+                                           "Int16Property",
+                                           "IntProperty",
+                                           "Int64Property",
+                                           "UInt16Property",
+                                           "UInt32Property",
+                                           "UInt64Property",
+                                           "FloatProperty",
+                                           "DoubleProperty",
+                                           "BoolProperty",
+                                           "ObjectPropertyBase",
+                                           "ObjectProperty",
+                                           "WeakObjectProperty",
+                                           "LazyObjectProperty",
+                                           "SoftObjectProperty",
+                                           "ClassProperty",
+                                           "SoftClassProperty",
+                                           "InterfaceProperty",
+                                           "NameProperty",
+                                           "StrProperty",
+                                           "TextProperty",
+                                           "ArrayProperty",
+                                           "MapProperty",
+                                           "SetProperty",
+                                           "StructProperty",
+                                           "DelegateProperty",
+                                           "MulticastDelegateProperty",
+                                           "MulticastInlineDelegateProperty",
+                                           "MulticastSparseDelegateProperty",
+                                           "EnumProperty"};
 
 bool IsIntrinsic(FName Name) {
     for (const char* Intrinsic : IntrinsicClassNames)
@@ -84,8 +127,8 @@ FName GetPackageName(FName ObjectName) {
 
 //! A native type lays its unbound mapped properties out after the largest native type that derives from it, so they never overlap a derived member.
 template <class TInfo, class TSuperOf, class TSizeOf>
-int32 GetReservedSize(ankerl::unordered_dense::map<FName, int32, FNameHasher>& Cache, const ankerl::unordered_dense::map<FName, const TInfo*, FNameHasher>& Infos,
-                      FName Name, TSuperOf SuperOf, TSizeOf SizeOf) {
+int32 GetReservedSize(ankerl::unordered_dense::map<FName, int32, FNameHasher>& Cache,
+                      const ankerl::unordered_dense::map<FName, const TInfo*, FNameHasher>& Infos, FName Name, TSuperOf SuperOf, TSizeOf SizeOf) {
     if (auto Found = Cache.find(Name); Found != Cache.end())
         return Found->second;
     int32 Reserved = 0;
@@ -853,6 +896,12 @@ FProperty* CreatePropertyFromMappings(FName Name, const PropertyType& Type, int3
         break;
     case EPropertyType::StrProperty:
         Property = new FStrProperty(Owner, Name);
+        break;
+    case EPropertyType::AnsiStrProperty:
+        Property = new FAnsiStrProperty(Owner, Name);
+        break;
+    case EPropertyType::Utf8StrProperty:
+        Property = new FUtf8StrProperty(Owner, Name);
         break;
     case EPropertyType::TextProperty:
         Property = new FTextProperty(Owner, Name);

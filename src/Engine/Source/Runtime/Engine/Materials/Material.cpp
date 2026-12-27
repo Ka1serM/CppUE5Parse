@@ -72,6 +72,8 @@ void UMaterial::Serialize(FArchive& Ar) {
         Ar.Seek(Ar.TotalSize());
         return;
     }
+    if (Ar.GetGame() == EGame::GAME_PUBGNewState)
+        Ar.SkipBytes(4);
     SkipInlineShaderMaps(Ar);
 }
 

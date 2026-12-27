@@ -15,6 +15,8 @@ struct FInstancedStaticMeshRandomSeed {
     int32 StartInstanceIndex = 0;
     UPROPERTY()
     int32 RandomSeed = 0;
+
+    friend FArchive& operator<<(FArchive& Ar, FInstancedStaticMeshRandomSeed& Seed) { return Ar << Seed.StartInstanceIndex << Seed.RandomSeed; }
 };
 
 USTRUCT()

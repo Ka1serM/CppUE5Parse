@@ -373,7 +373,8 @@ template <typename ComponentType>
 FMeshTangents ReadNormalizedQTangent(FArchive& Ar) {
     constexpr float Scale = static_cast<float>(std::numeric_limits<ComponentType>::max());
     const FQuat4f Packed = ReadQTangentComponents<ComponentType>(Ar);
-    FQuat4f QTangent(std::max(Packed.X / Scale, -1.0f), std::max(Packed.Y / Scale, -1.0f), std::max(Packed.Z / Scale, -1.0f), std::max(Packed.W / Scale, -1.0f));
+    FQuat4f QTangent(std::max(Packed.X / Scale, -1.0f), std::max(Packed.Y / Scale, -1.0f), std::max(Packed.Z / Scale, -1.0f),
+                     std::max(Packed.W / Scale, -1.0f));
     const float Orientation = QTangent.W < 0 ? -1.0f : 1.0f;
     QTangent.W = std::abs(QTangent.W);
     return DecodeQTangent(QTangent, Orientation);
@@ -501,10 +502,9 @@ void FStaticMeshVertexBuffer::SerializeUE3(FArchive& Ar, TArray<FVector3f>& OutP
     }
     const bool bHasPosition = Ar.UEVer() < V3::MovedColorFromUVItem;
     const bool bHasTangentY = Ar.UEVer() < V3::AddedRemovedNormal;
-    const bool bHasColor =
-        Ar.UEVer() >= V3::STATICMESH_VERTEXCOLOR && Ar.UEVer() < V3::MESH_PAINT_SYSTEM && Ar.GetGame() != EGame::GAME_APBReloaded;
-    const int32 ElementSize = (bHasPosition ? 12 + 4 : 0) + (bHasTangentY ? 3 : 2) * 4 + (bHasColor ? 4 : 0)
-                              + static_cast<int32>(NumTexCoords) * (bUseFullPrecisionUVs ? 8 : 4);
+    const bool bHasColor = Ar.UEVer() >= V3::STATICMESH_VERTEXCOLOR && Ar.UEVer() < V3::MESH_PAINT_SYSTEM && Ar.GetGame() != EGame::GAME_APBReloaded;
+    const int32 ElementSize =
+        (bHasPosition ? 12 + 4 : 0) + (bHasTangentY ? 3 : 2) * 4 + (bHasColor ? 4 : 0) + static_cast<int32>(NumTexCoords) * (bUseFullPrecisionUVs ? 8 : 4);
     int32 Count = 0;
     if (!ReadBulkHeader(Ar, ElementSize, Count))
         return;
@@ -542,7 +542,7 @@ void FStaticMeshVertexBuffer::Serialize(FArchive& Ar) {
     const EGame Game = Ar.GetGame();
     if (Game >= EGame::GAME_UE4_12)
         Ar << bUseHighPrecisionTangentBasis;
-    if (Game == EGame::GAME_DeltaForce || Game == EGame::GAME_SuicideSquad)
+    if (isDeltaForce(Game) || Game == EGame::GAME_SuicideSquad)
         Ar.SkipBytes(4);
     int32 FateTriggerData = 0;
     if (Game == EGame::GAME_FateTrigger)
@@ -667,8 +667,8 @@ void FPositionVertexBuffer::ApplyBounds(const FBoxSphereBounds& Bounds) {
         const int32 PageY = PageIndex % RadixY;
         const int32 PageZ = PageIndex / RadixY;
         VertexData[i] = FVector3f(static_cast<float>(Packed[0] + PageX * LaneRange + ComponentMin[0]) * ScaleX,
-            static_cast<float>(Packed[1] + PageY * LaneRange + ComponentMin[1]) * ScaleY,
-            static_cast<float>(Packed[2] + PageZ * LaneRange + ComponentMin[2]) * ScaleZ);
+                                  static_cast<float>(Packed[1] + PageY * LaneRange + ComponentMin[1]) * ScaleY,
+                                  static_cast<float>(Packed[2] + PageZ * LaneRange + ComponentMin[2]) * ScaleZ);
     }
     PagedPositions.Empty();
 }
@@ -715,7 +715,7 @@ void FRawStaticIndexBuffer::Serialize(FArchive& Ar) {
         return;
     const int32 Size = BulkCount * BulkElementSize;
     std::span<const std::byte> Bytes = Ar.ReadView(Size);
-    if (Ar.GetGame() >= EGame::GAME_UE4_25 && Ar.GetGame() != EGame::GAME_DeltaForce && Ar.GetGame() != EGame::GAME_ArenaBreakoutMobile) {
+    if (Ar.GetGame() >= EGame::GAME_UE4_25 && !isDeltaForce(Ar.GetGame()) && Ar.GetGame() != EGame::GAME_ArenaBreakoutMobile) {
         bool bShouldExpandTo32Bit = false;
         Ar << bShouldExpandTo32Bit;
     }

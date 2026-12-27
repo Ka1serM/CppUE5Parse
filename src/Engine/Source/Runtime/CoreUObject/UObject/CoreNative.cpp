@@ -249,7 +249,17 @@ FCppStructOps MakeTransformOps() {
     return Ops;
 }
 const FCppStructOps TransformOps = MakeTransformOps<FTransform, double>();
-const FCppStructOps Transform3fOps = MakeTransformOps<FTransform3f, float>();
+
+//! Unreal declares Transform3f and Transform3d as immutable structs, which are saved without property headers.
+template <class T, class TElement>
+FCppStructOps MakeImmutableTransformOps() {
+    FCppStructOps Ops = MakeTransformOps<T, TElement>();
+    Ops.Serialize = &OpSerialize<T>;
+    return Ops;
+}
+const FCppStructOps Transform3fOps = MakeImmutableTransformOps<FTransform3f, float>();
+const FCppStructOps Transform3dOps = MakeImmutableTransformOps<FTransform, double>();
+const FCppStructOps RemoteServerIdOps = PlainStructOps<uint32, uint32>();
 
 FCppStructOps MakeRandomStreamOps() {
     FCppStructOps Ops;
@@ -537,11 +547,10 @@ const FNativeMember InterpCurvePointVectorMembers[] = {MEMBER(FInterpCurvePointV
 const FNativeMember InterpCurveVectorMembers[] = {MEMBER(FInterpCurveVector, "Points", "Array<Struct:InterpCurvePointVector>", Points),
                                                   MEMBER(FInterpCurveVector, "bIsLooped", "bool", bIsLooped),
                                                   MEMBER(FInterpCurveVector, "LoopKeyOffset", "float", LoopKeyOffset)};
-const FNativeMember InterpCurvePointQuatMembers[] = {MEMBER(FInterpCurvePointQuat, "InVal", "float", InVal),
-                                                     MEMBER(FInterpCurvePointQuat, "OutVal", "Struct:Quat", OutVal),
-                                                     MEMBER(FInterpCurvePointQuat, "ArriveTangent", "Struct:Quat", ArriveTangent),
-                                                     MEMBER(FInterpCurvePointQuat, "LeaveTangent", "Struct:Quat", LeaveTangent),
-                                                     MEMBER(FInterpCurvePointQuat, "InterpMode", "Byte:EInterpCurveMode", InterpMode)};
+const FNativeMember InterpCurvePointQuatMembers[] = {
+    MEMBER(FInterpCurvePointQuat, "InVal", "float", InVal), MEMBER(FInterpCurvePointQuat, "OutVal", "Struct:Quat", OutVal),
+    MEMBER(FInterpCurvePointQuat, "ArriveTangent", "Struct:Quat", ArriveTangent), MEMBER(FInterpCurvePointQuat, "LeaveTangent", "Struct:Quat", LeaveTangent),
+    MEMBER(FInterpCurvePointQuat, "InterpMode", "Byte:EInterpCurveMode", InterpMode)};
 const FNativeMember InterpCurveQuatMembers[] = {MEMBER(FInterpCurveQuat, "Points", "Array<Struct:InterpCurvePointQuat>", Points),
                                                 MEMBER(FInterpCurveQuat, "bIsLooped", "bool", bIsLooped),
                                                 MEMBER(FInterpCurveQuat, "LoopKeyOffset", "float", LoopKeyOffset)};
@@ -563,7 +572,8 @@ const FNativeMember FrameNumberRangeBoundMembers[] = {MEMBER(FFrameNumberRangeBo
                                                       MEMBER(FFrameNumberRangeBound, "Value", "Struct:FrameNumber", Value)};
 const FNativeMember FrameNumberRangeMembers[] = {MEMBER(FFrameNumberRange, "LowerBound", "Struct:FrameNumberRangeBound", LowerBound),
                                                  MEMBER(FFrameNumberRange, "UpperBound", "Struct:FrameNumberRangeBound", UpperBound)};
-const FNativeMember FrameTimeMembers[] = {MEMBER(FFrameTime, "FrameNumber", "Struct:FrameNumber", FrameNumber), MEMBER(FFrameTime, "SubFrame", "float", SubFrame)};
+const FNativeMember FrameTimeMembers[] = {MEMBER(FFrameTime, "FrameNumber", "Struct:FrameNumber", FrameNumber),
+                                          MEMBER(FFrameTime, "SubFrame", "float", SubFrame)};
 const FCppStructOps FrameNumberRangeBoundOps = TCppStructOps<FFrameNumberRangeBound>();
 const FCppStructOps FrameNumberRangeOps = TCppStructOps<FFrameNumberRange>();
 const FCppStructOps FrameTimeOps = TCppStructOps<FFrameTime>();
@@ -733,10 +743,11 @@ const FNativeStructInfo CoreStructs[] = {
     {CoreUObjectPackage, "Box2f", &Box2fOps},
     {CoreUObjectPackage, "TwoVectors", &TwoVectorsOps},
     {CoreUObjectPackage, "Transform", &TransformOps, TransformMembers},
-    {CoreUObjectPackage, "Transform3d", &TransformOps, TransformMembers},
+    {CoreUObjectPackage, "Transform3d", &Transform3dOps, TransformMembers},
     {CoreUObjectPackage, "BoxSphereBounds", &BoxSphereBoundsOps, BoxSphereBoundsMembers},
     {CoreUObjectPackage, "BoxSphereBounds3d", &BoxSphereBoundsOps, BoxSphereBoundsMembers},
     {CoreUObjectPackage, "Transform3f", &Transform3fOps, Transform3fMembers},
+    {CoreUObjectPackage, "RemoteServerId", &RemoteServerIdOps},
     {CoreUObjectPackage, "LinearColor", &LinearColorOps, LinearColorMembers},
     {CoreUObjectPackage, "Color", &ColorOps, ColorMembers},
     {CoreUObjectPackage, "Guid", &GuidOps, GuidMembers},
@@ -858,6 +869,11 @@ const FNativeClassInfo CoreClasses[] = {
     NATIVE_CLASS_INFO(UEnumProperty, CoreUObjectPackage, "EnumProperty", "Property"),
 };
 
+}
+
+FArchive& operator<<(FArchive& Ar, FPerPlatformFloat& Value) {
+    PerPlatformSerialize<FPerPlatformFloat, float>(Ar, &Value);
+    return Ar;
 }
 
 void RegisterCoreUObject() {

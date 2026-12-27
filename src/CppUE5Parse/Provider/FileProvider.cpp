@@ -207,7 +207,8 @@ Result<std::unique_ptr<Package>> FileProvider::readLegacyPackage(std::uint32_t i
         aceCombat7 = getAceCombat7Stream(getAceCombat7FileName(path));
         decryptAceCombat7Header(bytes, 0, *aceCombat7, game.gameData.aceCombat7Key);
     }
-    const auto* names = game.game == EGame::GAME_PlayerUnknownsBattlegrounds ? &game.gameData.playerUnknownsBattlegroundsNames : nullptr;
+    const bool replacesNames = game.game == EGame::GAME_PlayerUnknownsBattlegrounds || game.game == EGame::GAME_PUBGNewState;
+    const auto* names = replacesNames ? &game.gameData.playerUnknownsBattlegroundsNames : nullptr;
     Result<LegacyPackageHeader> header = parseLegacyPackageHeader(bytes, cache->legacyNames[index], game.game, names);
     if (!header)
         return std::unexpected(header.error());
@@ -241,6 +242,17 @@ Result<std::unique_ptr<Package>> FileProvider::readPackage(FPackageId id, ChunkL
         header->common.bulkDataMap = std::move(*map);
     }
     return std::make_unique<ZenPackage>(*this, location, id, std::move(*header));
+}
+
+Result<std::vector<std::byte>> FileProvider::readPackageSibling(FName packageName, std::string_view extension) const {
+    indexLegacyPackages();
+    auto found = cache->legacyById.find(FPackageId::fromName(packageName.getText()).value);
+    if (found == cache->legacyById.end())
+        return fail(ErrorCode::MissingPackage, "FileProvider.readPackageSibling");
+    std::vector<char> buffer(4096);
+    std::string path(game.files.writePath(cache->legacyFiles[found->second], buffer));
+    path.replace(path.rfind('.'), std::string::npos, extension);
+    return readFile(path);
 }
 
 Result<std::vector<std::byte>> FileProvider::readFile(std::string_view path, std::stop_token stop) const {

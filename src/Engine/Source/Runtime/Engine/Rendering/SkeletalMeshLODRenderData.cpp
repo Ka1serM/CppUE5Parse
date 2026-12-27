@@ -9,6 +9,7 @@
 
 #include "CppUE5Parse/Core/ByteReader.h"
 #include "CppUE5Parse/Package/Package.h"
+#include "Engine/Source/Runtime/Core/Misc/ConfigCacheIni.h"
 #include "Engine/Source/Runtime/Core/UObject/DevObjectVersion.h"
 #include "Engine/Source/Runtime/CoreUObject/Serialization/BulkData.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/LinkerLoad.h"
@@ -303,7 +304,6 @@ void SkipHalfEdgeBuffer(FArchive& Ar) {
     SkipArray(Ar, 4);
 }
 
-
 struct FGPUSkinVertexLayout {
     uint32 NumTexCoords = 1;
     bool bUseFullPrecisionUVs = false;
@@ -311,9 +311,7 @@ struct FGPUSkinVertexLayout {
     bool bPositionFirst = false;
     bool bHasBinormal = false;
 
-    int32 GetSize() const {
-        return (bHasBinormal ? 12 : 8) + NumInfluences * 2 + 12 + static_cast<int32>(NumTexCoords) * (bUseFullPrecisionUVs ? 8 : 4);
-    }
+    int32 GetSize() const { return (bHasBinormal ? 12 : 8) + NumInfluences * 2 + 12 + static_cast<int32>(NumTexCoords) * (bUseFullPrecisionUVs ? 8 : 4); }
 };
 
 void SerializeGPUSkinVertices(FArchive& Ar, const FGPUSkinVertexLayout& Layout, FStaticMeshVertexBuffers& VertexBuffers, FSkinWeightVertexBuffer& SkinWeights) {
@@ -379,7 +377,6 @@ void SerializeGPUSkinVertices(FArchive& Ar, const FGPUSkinVertexLayout& Layout, 
     if (NumInfluences > 0)
         SkinWeights.Init(std::move(BoneIndices), std::move(BoneWeights), static_cast<uint32>(NumInfluences), static_cast<uint32>(Count));
 }
-
 
 using UE3 = EUnrealEngineObjectUE3Version;
 
@@ -725,7 +722,7 @@ FArchive& operator<<(FArchive& Ar, FSkelMeshRenderSection& Section) {
         Ar << Section.RecomputeTangentsVertexMaskChannel;
     if (Game == EGame::GAME_WutheringWaves && HasWutheringWavesLODBias(Ar))
         Ar.SkipBytes(4);
-    if (Game == EGame::GAME_DeltaForce)
+    if (isDeltaForce(Game))
         Ar.SkipBytes(3);
     if (Game == EGame::GAME_BigRumbleBoxingCreedChampions)
         Ar.SkipBytes(4);
@@ -838,6 +835,7 @@ int64 GetAvailabilityInfoGameDataSize(EGame Game) {
     case EGame::GAME_MonsterHunterOutlanders:
         return 28;
     case EGame::GAME_StarWarsJediSurvivor:
+    case EGame::GAME_DeltaForceMobile:
         return 4;
     case EGame::GAME_Splitgate2:
     case EGame::GAME_Empulse:
@@ -875,7 +873,7 @@ void FSkeletalMeshLODRenderData::SerializeStreamedData(FArchive& Ar, bool bHasVe
     //! Gears of War: E-Day can leave out the color buffer of a mesh that has vertex colors.
     if (Game == EGame::GAME_GearsofWarEDay && Peek<int32>(Ar) == 0)
         bHasVertexColors = false;
-    if (bHasVertexColors)
+    if (bHasVertexColors && Game != EGame::GAME_PUBGNewState)
         StaticVertexBuffers.ColorVertexBuffer.Serialize(Ar);
     if (HasTessellation(Ar) && !StripFlags.IsClassDataStripped(CDSF_AdjacencyData) && Game != EGame::GAME_GTATheTrilogyDefinitiveEdition
         && Game != EGame::GAME_FinalFantasy7Rebirth) {
@@ -884,6 +882,9 @@ void FSkeletalMeshLODRenderData::SerializeStreamedData(FArchive& Ar, bool bHasVe
     }
     if (HasClothData())
         SkipClothVertexBuffer(Ar);
+    //! PUBG: New State writes the color buffer after the cloth data.
+    if (bHasVertexColors && Game == EGame::GAME_PUBGNewState)
+        StaticVertexBuffers.ColorVertexBuffer.Serialize(Ar);
     const int32 ExtraIndexContainers = Game == EGame::GAME_InfinityNikki && HasInfinityNikkiSectionData() ? 4 : Game == EGame::GAME_Spectre ? 1 : 0;
     for (int32 i = 0; i < ExtraIndexContainers; i++) {
         FMultiSizeIndexContainer Unused;
@@ -1379,6 +1380,9 @@ void FSkeletalMeshLODRenderData::SerializeFinalFantasy7Rebirth(FArchive& Ar, std
 }
 
 void FSkeletalMeshRenderData::Serialize(FArchive& Ar, bool bHasVertexColors, uint8 NumVertexColorChannels) {
+    //! Desktop games with this setting also save the lowest LOD of the mobile platforms.
+    if (Ar.GetGame() >= EGame::GAME_UE4_0 && IsConsoleVariableEnabled("r.SkeletalMesh.KeepMobileMinLODSettingOnDesktop"))
+        Ar.SkipBytes(sizeof(int32));
     const int32 LODCount = Ar.ReadCount(16);
     LODRenderData.Empty(LODCount);
     for (int32 i = 0; i < LODCount && !Ar.IsError(); i++)

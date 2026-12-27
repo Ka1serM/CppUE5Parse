@@ -122,7 +122,7 @@ Result<SummaryOffsets> readSummary(ByteReader& reader, EGame game, PackageHeader
     } else {
         std::int32_t storedLegacyFileVersion = reader.read<std::int32_t>();
         //! Delta Force multiplies the legacy file version by 659.
-        if (game == EGame::GAME_DeltaForce)
+        if (isDeltaForce(game))
             storedLegacyFileVersion /= 659;
         legacyFileVersion = unpackLegacyFileVersion(storedLegacyFileVersion);
         if (legacyFileVersion >= 0 || legacyFileVersion < oldestLegacyFileVersion)
@@ -185,7 +185,7 @@ Result<SummaryOffsets> readSummary(ByteReader& reader, EGame game, PackageHeader
     if (game == EGame::GAME_DaysGone && (summary.packageFlags & packageUncookedOnly) != 0)
         reader.skip(sizeof(std::int32_t));
     reader.skip(sizeof(std::int32_t));
-    if (version >= V5::IMPORT_TYPE_HIERARCHIES || game == EGame::GAME_DeltaForce)
+    if (version >= V5::IMPORT_TYPE_HIERARCHIES || isDeltaForce(game))
         reader.skip(2 * sizeof(std::int32_t));
     if (version < V5::PACKAGE_SAVED_HASH)
         reader.skip(sizeof(FGuid));
@@ -213,7 +213,8 @@ Result<SummaryOffsets> readSummary(ByteReader& reader, EGame game, PackageHeader
         reader.skip(sizeof(std::int32_t));
     reader.skip(sizeof(std::int32_t));
     if (game == EGame::GAME_TowerOfFantasy)
-        for (std::int32_t* field : {&summary.nameCount, &summary.nameOffset, &summary.exportCount, &summary.exportOffset, &summary.importCount, &summary.importOffset})
+        for (std::int32_t* field :
+             {&summary.nameCount, &summary.nameOffset, &summary.exportCount, &summary.exportOffset, &summary.importCount, &summary.importOffset})
             *field = static_cast<std::int32_t>(static_cast<std::uint32_t>(*field) ^ towerOfFantasySummaryMask);
     if (game == EGame::GAME_SeaOfThieves || game == EGame::GAME_GearsOfWar4)
         reader.skip(6);
@@ -507,14 +508,17 @@ Result<void> decompressChunks(const UE3Summary& summary, const Codecs& codecs, s
         return fail(ErrorCode::UnknownCompression, "parseUE3PackageHeader.codec");
     std::uint64_t totalSize = data.size();
     for (const CompressedChunk& chunk : summary.chunks) {
-        if (chunk.uncompressedOffset < 0 || chunk.uncompressedSize < 0 || chunk.compressedOffset < 0 || static_cast<std::uint64_t>(chunk.compressedOffset) > data.size())
+        if (chunk.uncompressedOffset < 0 || chunk.uncompressedSize < 0 || chunk.compressedOffset < 0
+            || static_cast<std::uint64_t>(chunk.compressedOffset) > data.size())
             return fail(ErrorCode::InvalidData, "parseUE3PackageHeader.chunk");
-        totalSize = std::max<std::uint64_t>(totalSize, static_cast<std::uint64_t>(chunk.uncompressedOffset) + static_cast<std::uint64_t>(chunk.uncompressedSize));
+        totalSize =
+            std::max<std::uint64_t>(totalSize, static_cast<std::uint64_t>(chunk.uncompressedOffset) + static_cast<std::uint64_t>(chunk.uncompressedSize));
     }
     std::vector<std::byte> buffer(totalSize);
     std::ranges::copy(data, buffer.begin());
     for (const CompressedChunk& chunk : summary.chunks) {
-        std::span<std::byte> target = std::span<std::byte>(buffer).subspan(static_cast<std::size_t>(chunk.uncompressedOffset), static_cast<std::size_t>(chunk.uncompressedSize));
+        std::span<std::byte> target =
+            std::span<std::byte>(buffer).subspan(static_cast<std::size_t>(chunk.uncompressedOffset), static_cast<std::size_t>(chunk.uncompressedSize));
         Result<void> result = decompressLegacyBlocks(data.subspan(static_cast<std::size_t>(chunk.compressedOffset)), target, *decompressor);
         if (!result)
             return result;
@@ -643,8 +647,8 @@ std::optional<UE3FileName> splitUE3FileName(std::string_view path) {
 }
 
 std::optional<std::string> getUE3PackageName(std::string_view path) {
-    static constexpr std::string_view extensions[] = {"upk", "xxx", "udk", "u", "mbamap", "sword", "rbd", "aa3", "ut3", "ut2", "utx",
-                                                      "unr", "umx", "uax", "usx", "ukx", "map", "lm", "s8m", "ccpk", "mo"};
+    static constexpr std::string_view extensions[] = {"upk", "xxx", "udk", "u",   "mbamap", "sword", "rbd", "aa3", "ut3",  "ut2", "utx",
+                                                      "unr", "umx", "uax", "usx", "ukx",    "map",   "lm",  "s8m", "ccpk", "mo"};
     std::optional<UE3FileName> name = splitUE3FileName(path);
     if (!name || std::ranges::find(extensions, std::string_view(name->extension)) == std::end(extensions))
         return std::nullopt;

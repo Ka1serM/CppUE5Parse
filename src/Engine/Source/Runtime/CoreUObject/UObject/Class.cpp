@@ -466,8 +466,7 @@ FProperty* SerializeFieldOfType(FArchive& Ar, FName FieldType, FFieldVariant Own
             delete Key;
             delete Value;
         }
-    } else if (FieldClass == nullptr && TypeName != "VerseDynamicProperty" && TypeName != "ReferenceProperty" && TypeName != "Utf8StrProperty"
-               && TypeName != "AnsiStrProperty") {
+    } else if (FieldClass == nullptr && TypeName != "VerseDynamicProperty" && TypeName != "ReferenceProperty") {
         Ar.SetError(ErrorCode::UnknownPropertyType, "FField.Type");
     }
     if (Property == nullptr) {
@@ -523,6 +522,8 @@ void UStruct::Serialize(FArchive& Ar) {
     UField::Serialize(Ar);
     if (Ar.IsError())
         return;
+    if (Ar.GetGame() == EGame::GAME_PUBGNewState && IsA<UClass>())
+        Ar.SkipBytes(4);
     UObject* SuperObject = nullptr;
     Ar << SuperObject;
     SuperStruct = Cast<UStruct>(SuperObject);
@@ -1039,6 +1040,8 @@ void UEnum::Serialize(FArchive& Ar) {
 
 void UClass::SerializeDefaultObject(UObject* Object, FArchive& Ar) {
     SerializeTaggedProperties(Ar, reinterpret_cast<uint8*>(Object));
+    if (Ar.GetGame() == EGame::GAME_PUBGNewState)
+        SerializeNewStateFields(*Object, Ar);
     if (Ar.IsError() || Ar.GetRemaining() < 4 || !HasAnyClassFlags(CLASS_CompiledFromBlueprint))
         return;
     UObject* StructObject = nullptr;

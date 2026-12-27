@@ -24,6 +24,8 @@ constexpr FName NAME_FloatProperty("FloatProperty");
 constexpr FName NAME_DoubleProperty("DoubleProperty");
 constexpr FName NAME_NameProperty("NameProperty");
 constexpr FName NAME_StrProperty("StrProperty");
+constexpr FName NAME_AnsiStrProperty("AnsiStrProperty");
+constexpr FName NAME_Utf8StrProperty("Utf8StrProperty");
 constexpr FName NAME_TextProperty("TextProperty");
 constexpr FName NAME_EnumProperty("EnumProperty");
 constexpr FName NAME_ObjectProperty("ObjectProperty");
@@ -113,6 +115,10 @@ FProperty* NewProperty(FName Name, const FPropertyTypeName& Type, FFieldVariant 
         return new FDoubleProperty(Owner, Name);
     if (Kind == NAME_StrProperty)
         return new FStrProperty(Owner, Name);
+    if (Kind == NAME_AnsiStrProperty)
+        return new FAnsiStrProperty(Owner, Name);
+    if (Kind == NAME_Utf8StrProperty)
+        return new FUtf8StrProperty(Owner, Name);
     if (Kind == NAME_TextProperty)
         return new FTextProperty(Owner, Name);
     if (Kind == NAME_FieldPathProperty)
@@ -362,8 +368,8 @@ void KeepUnknownProperty(FArchive& Ar, const FPropertyTag& Tag, void* Container)
         return;
     }
     Store->Truncate(Mark);
-    const FString Reason = ValueAr.IsError() ? FString(getErrorName(ValueAr.GetError().code)) + FString(" at ") + FString(ValueAr.GetError().where)
-                                             : FString("unread bytes");
+    const FString Reason =
+        ValueAr.IsError() ? FString(getErrorName(ValueAr.GetError().code)) + FString(" at ") + FString(ValueAr.GetError().where) : FString("unread bytes");
     ReportLoadProblem("load.unknown_value", DescribeTag(Tag) + FString(" (") + Reason + FString(")"));
 }
 

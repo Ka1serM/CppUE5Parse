@@ -9,7 +9,8 @@ void UInstancedSkinnedMeshComponent::Serialize(FArchive& Ar) {
     bool bCooked = false;
     bool bHasSkipSerializationPropertiesData = false;
     Ar << bCooked << bHasSkipSerializationPropertiesData;
-    const bool bInstanceDataV2 = Ar.CustomVerAtLeast(FUE5MainStreamObjectVersion::GUID, FUE5MainStreamObjectVersion::SkinnedMeshInstanceDataSerializationV2, EGame::GAME_UE5_6);
+    const bool bInstanceDataV2 =
+        Ar.CustomVerAtLeast(FUE5MainStreamObjectVersion::GUID, FUE5MainStreamObjectVersion::SkinnedMeshInstanceDataSerializationV2, EGame::GAME_UE5_6);
     if (bHasSkipSerializationPropertiesData) {
         if (bInstanceDataV2) {
             Ar << InstanceData;
@@ -38,6 +39,8 @@ void UInstancedSkinnedMeshComponent::Serialize(FArchive& Ar) {
     Ar << bHasCookedData;
     if (!bHasCookedData)
         return;
+    if (Ar.GetGame() >= EGame::GAME_UE5_8)
+        Ar << PrimitiveLocalToWorldHash;
     BulkSerialize(Ar, Hashes);
     BulkSerialize(Ar, ProxyIndexToComponentIndexRemap);
 }
