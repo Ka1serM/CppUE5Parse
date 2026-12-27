@@ -18,7 +18,7 @@
 	url = https://github.com/google/brotli.git
 [submodule "external/ooz"]
 	path = external/ooz
-	url = https://github.com/zao/ooz.git
+	url = https://github.com/Ka1serM/ooz.git
 [submodule "external/cityhash"]
 	path = external/cityhash
 	url = https://github.com/google/cityhash.git
@@ -49,3 +49,6 @@
 [submodule "external/astc-encoder"]
 	path = external/astc-encoder
 	url = https://github.com/ARM-software/astc-encoder.git
+[submodule "external/fpnge"]
+	path = external/fpnge
+	url = https://github.com/veluca93/fpnge.git

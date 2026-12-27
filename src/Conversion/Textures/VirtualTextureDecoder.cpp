@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <variant>
 #include <vector>
 
 #include "CppUE5Parse/Compress/Decompressor.h"
@@ -18,7 +19,7 @@ namespace {
 using runtime::EVirtualTextureCodec;
 using runtime::FVirtualTextureBuiltData;
 using runtime::FVirtualTextureTileLayer;
-using Rgba = std::array<float, 4>;
+using Rgba = std::array<std::uint8_t, 4>;
 
 std::uint32_t encodeMorton(std::uint32_t x, std::uint32_t y) {
     std::uint32_t address = 0;
@@ -33,14 +34,39 @@ std::optional<Rgba> findUniformColor(EVirtualTextureCodec codec) {
     case EVirtualTextureCodec::Black:
         return Rgba{0, 0, 0, 0};
     case EVirtualTextureCodec::OpaqueBlack:
-        return Rgba{0, 0, 0, 1};
+        return Rgba{0, 0, 0, 255};
     case EVirtualTextureCodec::White:
-        return Rgba{1, 1, 1, 1};
+        return Rgba{255, 255, 255, 255};
     case EVirtualTextureCodec::Flat:
-        return Rgba{127.0f / 255.0f, 127.0f / 255.0f, 1, 1};
+        return Rgba{127, 127, 255, 255};
     default:
         return std::nullopt;
     }
+}
+
+void fillPixels(PixelBuffer<std::uint8_t>& pixels, const Rgba& color) {
+    for (std::size_t i = 0; i < pixels.size(); i++)
+        pixels.data()[i] = color[i % 4];
+}
+
+void fillPixels(PixelBuffer<std::uint16_t>& pixels, const Rgba& color) {
+    for (std::size_t i = 0; i < pixels.size(); i++)
+        pixels.data()[i] = static_cast<std::uint16_t>(color[i % 4] * 257);
+}
+
+void fillPixels(PixelBuffer<float>& pixels, const Rgba& color) {
+    for (std::size_t i = 0; i < pixels.size(); i++)
+        pixels.data()[i] = static_cast<float>(color[i % 4]) / 255.0f;
+}
+
+void copyRows(const DecodedImage& tile, int border, DecodedImage& image, int originX, int originY, int columns, int rows) {
+    std::visit(
+        [&]<class T>(PixelBuffer<T>& target) {
+            const auto& source = std::get<PixelBuffer<T>>(tile.rgba);
+            for (int row = 0; row < rows; row++)
+                std::copy_n(source.data() + tile.getOffset(border, border + row, 0), columns * 4, target.data() + image.getOffset(originX, originY + row, 0));
+        },
+        image.rgba);
 }
 
 class TileReader {
@@ -88,10 +114,8 @@ private:
     }
 
     DecodedImage fill(const Rgba& color) const {
-        DecodedImage image{layout.sizeX, layout.sizeY, 1, {}};
-        image.rgba.resize(static_cast<std::size_t>(layout.sizeX) * layout.sizeY * 4);
-        for (std::size_t pixel = 0; pixel < image.rgba.size(); pixel += 4)
-            std::copy(color.begin(), color.end(), image.rgba.begin() + static_cast<std::ptrdiff_t>(pixel));
+        DecodedImage image(layout.format, layout.sizeX, layout.sizeY, 1);
+        std::visit([&](auto& pixels) { fillPixels(pixels, color); }, image.rgba);
         return image;
     }
 
@@ -108,8 +132,8 @@ ConversionResult<DecodedImage> decodeVirtualTexture(const FVirtualTextureBuiltDa
         return conversionFailure(std::format("the virtual texture has no layer {} at mip {}", layer, level));
     const int tileSize = static_cast<int>(data.TileSize);
     const int border = static_cast<int>(data.TileBorderSize);
-    DecodedImage image{static_cast<int>(std::max(data.Width >> level, 1u)), static_cast<int>(std::max(data.Height >> level, 1u)), 1, {}};
-    image.rgba.resize(static_cast<std::size_t>(image.sizeX) * image.sizeY * 4);
+    DecodedImage image(data.LayerTypes[layer], static_cast<int>(std::max(data.Width >> level, 1u)), static_cast<int>(std::max(data.Height >> level, 1u)), 1);
+    std::visit([](auto& pixels) { fillPixels(pixels, Rgba{}); }, image.rgba);
     TileReader reader(data, layer);
     for (std::uint32_t tileY = 0; tileY < data.GetHeightInTiles(level); tileY++)
         for (std::uint32_t tileX = 0; tileX < data.GetWidthInTiles(level); tileX++) {
@@ -123,11 +147,7 @@ ConversionResult<DecodedImage> decodeVirtualTexture(const FVirtualTextureBuiltDa
             const int originY = static_cast<int>(tileY) * tileSize;
             const int columns = std::min(tileSize, image.sizeX - originX);
             const int rows = std::min(tileSize, image.sizeY - originY);
-            for (int row = 0; row < rows; row++) {
-                const std::span<const float, 4> first = pixels->getPixel(border, border + row, 0);
-                const std::size_t target = (static_cast<std::size_t>(originY + row) * image.sizeX + originX) * 4;
-                std::copy_n(first.data(), columns * 4, image.rgba.data() + target);
-            }
+            copyRows(*pixels, border, image, originX, originY, columns, rows);
         }
     return image;
 }

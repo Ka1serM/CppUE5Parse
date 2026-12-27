@@ -9,8 +9,8 @@
 #include "AssetSuite.h"
 #include "Conversion/Textures/TextureDecoder.h"
 #include "Conversion/Textures/VirtualTextureDecoder.h"
-#include "Engine/Source/Runtime/Engine/Engine/Texture2D.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/UObjectHash.h"
+#include "Engine/Source/Runtime/Engine/Engine/Texture2D.h"
 #include "Engine/Source/Runtime/Engine/Engine/TextureCube.h"
 
 namespace test::assets {
@@ -48,7 +48,9 @@ struct Source {
     int seed;
 };
 
-float byte(int value) { return static_cast<float>(static_cast<std::uint8_t>(value)) / 255.0f; }
+float byte(int value) {
+    return static_cast<float>(static_cast<std::uint8_t>(value)) / 255.0f;
+}
 
 bool isChecked(const Shape& shape, int x, int y, int slice) {
     return ((x * 8) / std::max(shape.sizeX, 1) + (y * 8) / std::max(shape.sizeY, 1) + slice + shape.seed) % 2 == 0;
@@ -64,13 +66,21 @@ Rgba rawHdr(const Shape& shape, int x, int y, int slice) {
             isChecked(shape, x, y, slice) ? 2.0f : 0.25f, 1.0f};
 }
 
-Rgba gray(float value) { return {value, value, value, 1.0f}; }
+Rgba gray(float value) {
+    return {value, value, value, 1.0f};
+}
 
-Rgba rawGray(const Shape&, int x, int y, int slice) { return gray(byte((x ^ y ^ (slice * 31)) & 0xff)); }
+Rgba rawGray(const Shape&, int x, int y, int slice) {
+    return gray(byte((x ^ y ^ (slice * 31)) & 0xff));
+}
 
-Rgba albedo(const Shape&, int x, int y, int) { return {byte((x / 32 + y / 32) % 2 == 0 ? 220 : 40), byte(x), byte(y), 1.0f}; }
+Rgba albedo(const Shape&, int x, int y, int) {
+    return {byte((x / 32 + y / 32) % 2 == 0 ? 220 : 40), byte(x), byte(y), 1.0f};
+}
 
-int unitToByte(float value) { return static_cast<int>((value * 0.5f + 0.5f) * 255.0f); }
+int unitToByte(float value) {
+    return static_cast<int>((value * 0.5f + 0.5f) * 255.0f);
+}
 
 Rgba normal(const Shape&, int x, int y, int) {
     const float normalX = std::sin(static_cast<float>(x) * 0.1f) * 0.4f;
@@ -79,9 +89,13 @@ Rgba normal(const Shape&, int x, int y, int) {
     return {byte(unitToByte(normalX)), byte(unitToByte(normalY)), byte(unitToByte(normalZ)), 1.0f};
 }
 
-Rgba mask(const Shape&, int x, int y, int) { return gray(byte((x ^ y) & 0xff)); }
+Rgba mask(const Shape&, int x, int y, int) {
+    return gray(byte((x ^ y) & 0xff));
+}
 
-Rgba hdr(const Shape&, int x, int y, int) { return {static_cast<float>(x) / 8.0f, static_cast<float>(y) / 8.0f, 4.0f, 1.0f}; }
+Rgba hdr(const Shape&, int x, int y, int) {
+    return {static_cast<float>(x) / 8.0f, static_cast<float>(y) / 8.0f, 4.0f, 1.0f};
+}
 
 Rgba subUv(const Shape&, int x, int y, int) {
     const int cell = (y / 128) * 2 + x / 128;
@@ -91,7 +105,9 @@ Rgba subUv(const Shape&, int x, int y, int) {
     return {1.0f, byte(64 * cell), byte(32), distanceX * distanceX + distanceY * distanceY < radius * radius ? 1.0f : 0.0f};
 }
 
-Rgba cube(const Shape&, int x, int y, int face) { return {byte(40 * face), byte(x * 4), byte(y * 4), 1.0f}; }
+Rgba cube(const Shape&, int x, int y, int face) {
+    return {byte(40 * face), byte(x * 4), byte(y * 4), 1.0f};
+}
 
 constexpr int udimBlockSize = 256;
 
@@ -105,10 +121,11 @@ Rgba udim(const Shape&, int x, int y, int) {
 
 //! The pixels and checker seeds that tools/RefGen gives each texture (RefGenMaterials.cpp, RefGenCatalog.cpp).
 constexpr Source sources[] = {
-    {"T_NoMips", rawColor, 1},  {"T_NonPow2", rawColor, 2}, {"T_Large", rawColor, 3},    {"T_NeverStream", rawColor, 4}, {"T_G8", rawGray, 5},
-    {"T_Virtual", rawColor, 6}, {"T_Array", rawColor, 7},   {"T_Volume", rawColor, 8},   {"T_CubeArray", rawColor, 9},   {"T_CubeHdr", rawHdr, 10},
-    {"T_Albedo", albedo, 0},    {"T_Normal", normal, 0},    {"T_Mask", mask, 0},         {"T_Hdr", hdr, 0},              {"T_SubUV", subUv, 0},
-    {"T_Cube", cube, 0},        {"T_Udim", udim, 0},
+    {"T_NoMips", rawColor, 1},    {"T_NonPow2", rawColor, 2}, {"T_Large", rawColor, 3}, {"T_NeverStream", rawColor, 4},
+    {"T_G8", rawGray, 5},         {"T_Virtual", rawColor, 6}, {"T_Array", rawColor, 7}, {"T_Volume", rawColor, 8},
+    {"T_CubeArray", rawColor, 9}, {"T_CubeHdr", rawHdr, 10},  {"T_Albedo", albedo, 0},  {"T_Normal", normal, 0},
+    {"T_Mask", mask, 0},          {"T_Hdr", hdr, 0},          {"T_SubUV", subUv, 0},    {"T_Cube", cube, 0},
+    {"T_Udim", udim, 0},
 };
 
 //! UE 5.0 inserts TC_LQ before TC_EncodedReflectionCapture, which UE 4.26 calls TC_ReflectionCapture.
@@ -148,7 +165,8 @@ std::span<const ChannelPair> findChannels(rt::EPixelFormat format, rt::TextureCo
     case EPixelFormat::PF_R16F:
     case EPixelFormat::PF_R32_FLOAT:
     case EPixelFormat::PF_G16:
-        return settings == rt::TC_Displacementmap || settings == rt::TC_DistanceFieldFont ? std::span<const ChannelPair>(alpha) : std::span<const ChannelPair>(red);
+        return settings == rt::TC_Displacementmap || settings == rt::TC_DistanceFieldFont ? std::span<const ChannelPair>(alpha)
+                                                                                          : std::span<const ChannelPair>(red);
     case EPixelFormat::PF_BC5:
         return rg;
     case EPixelFormat::PF_DXT1:
@@ -199,7 +217,7 @@ PixelError measureError(const conversion::DecodedImage& image, const Source& sou
         for (int y = comparison.border; y < image.sizeY - comparison.border; y++)
             for (int x = comparison.border; x < image.sizeX - comparison.border; x++) {
                 const Rgba expected = averageSource(source, shape, scale, x, y, slice);
-                const std::span<const float, 4> actual = image.getPixel(x, y, slice);
+                const std::array<float, 4> actual = image.getPixel(x, y, slice);
                 for (const ChannelPair& channel : comparison.channels) {
                     const double error = std::abs(actual[channel.decoded] - expected[channel.source]) / std::max(1.0f, std::abs(expected[channel.source]));
                     sum += error;
@@ -209,7 +227,6 @@ PixelError measureError(const conversion::DecodedImage& image, const Source& sou
             }
     return {sum / static_cast<double>(std::max<std::size_t>(count, 1)), max};
 }
-
 
 PixelError findTolerance(rt::EPixelFormat format) {
     using rt::EPixelFormat;
@@ -235,7 +252,9 @@ Comparison findComparison(const Cook& cook, const rt::UTexture& texture, rt::EPi
     return {findChannels(format, texture.CompressionSettings), 0, findTolerance(format)};
 }
 
-int countSlices(const rt::FTexturePlatformData& data, const rt::FTexture2DMipMap& mip) { return mip.SizeZ > 1 ? mip.SizeZ : data.GetNumSlices(); }
+int countSlices(const rt::FTexturePlatformData& data, const rt::FTexture2DMipMap& mip) {
+    return mip.SizeZ > 1 ? mip.SizeZ : data.GetNumSlices();
+}
 
 struct TexturePixels {
     conversion::DecodedImage image;
@@ -318,7 +337,8 @@ void checkTexturePixels(const Cook& cook, const std::string& path) {
 }
 
 bool isFinite(const conversion::DecodedImage& image) {
-    return std::all_of(image.rgba.begin(), image.rgba.end(), [](float channel) { return std::isfinite(channel); });
+    const auto* pixels = std::get_if<conversion::PixelBuffer<float>>(&image.rgba);
+    return pixels == nullptr || std::all_of(pixels->begin(), pixels->end(), [](float channel) { return std::isfinite(channel); });
 }
 
 //! Lightmass builds the mips of light and shadow maps with coverage weights over padded charts, so only the decoding is checked.

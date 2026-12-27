@@ -45,7 +45,9 @@ Color getColor(std::uint32_t color, bool high) {
             static_cast<int>(((color >> 15) & 0x1e) | ((color >> 19) & 1)), static_cast<int>((color >> 27) & 0xe)};
 }
 
-int wrap(int value, int size) { return ((value % size) + size) % size; }
+int wrap(int value, int size) {
+    return ((value % size) + size) % size;
+}
 
 class Image {
 public:
@@ -164,13 +166,13 @@ private:
 
 }
 
-void decodePvrtc(const std::byte* source, int blocksX, int blocksY, bool twoBits, int sizeX, int sizeY, float* rgba) {
+void decodePvrtc(const std::byte* source, int blocksX, int blocksY, bool twoBits, int sizeX, int sizeY, std::uint8_t* rgba) {
     const Image image(source, blocksX, blocksY, twoBits);
     for (int y = 0; y < sizeY; y++)
         for (int x = 0; x < sizeX; x++) {
             const std::array<int, 4> pixel = image.getPixel(x, y);
             for (int c = 0; c < 4; c++)
-                rgba[(static_cast<std::size_t>(y) * sizeX + x) * 4 + c] = static_cast<float>(pixel[c]) / 255.0f;
+                rgba[(static_cast<std::size_t>(y) * sizeX + x) * 4 + c] = static_cast<std::uint8_t>(pixel[c]);
         }
 }
 

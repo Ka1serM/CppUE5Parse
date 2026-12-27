@@ -15,6 +15,8 @@
 #include <astcenc.h>
 #include <bcdec.h>
 
+#include "Conversion/Textures/Bc7Decoder.h"
+#include "Conversion/Textures/BcDecoder.h"
 #include "Conversion/Textures/EtcDecoder.h"
 #include "Conversion/Textures/PvrtcDecoder.h"
 
@@ -25,8 +27,9 @@ namespace {
 using runtime::EPixelFormat;
 
 constexpr int blockPixels = 16;
-using Block = std::array<float, blockPixels * 4>;
-using DecodeBlock = void (*)(const std::byte* source, float* rgba);
+
+template <class T>
+using DecodeSlice = void (*)(const std::byte* source, int sizeX, int sizeY, T* rgba);
 
 struct AstcMode {
     astcenc_profile profile = ASTCENC_PRF_LDR;
@@ -37,7 +40,7 @@ struct FormatInfo {
     int blockSizeX = 1;
     int blockSizeY = 1;
     int blockBytes = 0;
-    DecodeBlock decode = nullptr;
+    std::variant<DecodeSlice<float>, DecodeSlice<std::uint8_t>, DecodeSlice<std::uint16_t>> decode{};
 };
 
 template <class T>
@@ -47,11 +50,9 @@ T load(const std::byte* source) {
     return value;
 }
 
-float unorm8(std::uint8_t value) { return static_cast<float>(value) / 255.0f; }
-
-float unorm16(std::uint16_t value) { return static_cast<float>(value) / 65535.0f; }
-
-float unormBits(std::uint32_t value, int bits) { return static_cast<float>(value) / static_cast<float>((1u << bits) - 1u); }
+float unormBits(std::uint32_t value, int bits) {
+    return static_cast<float>(value) / static_cast<float>((1u << bits) - 1u);
+}
 
 float smallFloat(std::uint32_t bits, int mantissaBits) {
     const std::uint32_t mantissa = bits & ((1u << mantissaBits) - 1u);
@@ -68,111 +69,16 @@ float half(std::uint16_t bits) {
     return (bits & 0x8000u) != 0 ? -magnitude : magnitude;
 }
 
-void setPixel(float* rgba, float r, float g, float b, float a) {
+template <class T>
+void setPixel(T* rgba, T r, T g, T b, T a) {
     rgba[0] = r;
     rgba[1] = g;
     rgba[2] = b;
     rgba[3] = a;
 }
 
-void setGray(float* rgba, float value) { setPixel(rgba, value, value, value, 1.0f); }
-
-void decodeBytes(std::span<const std::uint8_t, blockPixels * 4> bytes, float* rgba) {
-    for (std::size_t i = 0; i < bytes.size(); i++)
-        rgba[i] = unorm8(bytes[i]);
-}
-
-void decodeBc1(const std::byte* source, float* rgba) {
-    std::array<std::uint8_t, blockPixels * 4> bytes;
-    bcdec_bc1(source, bytes.data(), 16);
-    decodeBytes(bytes, rgba);
-}
-
-void decodeBc2(const std::byte* source, float* rgba) {
-    std::array<std::uint8_t, blockPixels * 4> bytes;
-    bcdec_bc2(source, bytes.data(), 16);
-    decodeBytes(bytes, rgba);
-}
-
-void decodeBc3(const std::byte* source, float* rgba) {
-    std::array<std::uint8_t, blockPixels * 4> bytes;
-    bcdec_bc3(source, bytes.data(), 16);
-    decodeBytes(bytes, rgba);
-}
-
-void decodeBc7(const std::byte* source, float* rgba) {
-    std::array<std::uint8_t, blockPixels * 4> bytes;
-    bcdec_bc7(source, bytes.data(), 16);
-    decodeBytes(bytes, rgba);
-}
-
-using Rgb = std::array<int, 3>;
-
-int expand5(int value) { return value << 3 | value >> 2; }
-
-int expand6(int value) { return value << 2 | value >> 4; }
-
-Rgb mixAtcColors(const Rgb& first, const Rgb& second, int firstWeight) {
-    Rgb mixed;
-    for (int c = 0; c < 3; c++)
-        mixed[c] = (first[c] * firstWeight + second[c] * (8 - firstWeight)) / 8;
-    return mixed;
-}
-
-//! An ATC block whose first color sets bit 15 holds black, the first color minus a quarter of the second, the first color and the second color.
-void decodeAtcColorBytes(const std::byte* source, std::span<std::uint8_t, blockPixels * 4> bytes) {
-    const auto first = load<std::uint16_t>(source);
-    const auto second = load<std::uint16_t>(source + 2);
-    const auto indices = load<std::uint32_t>(source + 4);
-    const Rgb color0{expand5((first >> 10) & 31), expand5((first >> 5) & 31), expand5(first & 31)};
-    const Rgb color3{expand5((second >> 11) & 31), expand6((second >> 5) & 63), expand5(second & 31)};
-    std::array<Rgb, 4> colors{color0, mixAtcColors(color0, color3, 5), mixAtcColors(color0, color3, 3), color3};
-    if ((first & 0x8000) != 0) {
-        colors = {Rgb{}, color0, color0, color3};
-        for (int c = 0; c < 3; c++)
-            colors[1][c] = std::max(color0[c] - color3[c] / 4, 0);
-    }
-    for (int i = 0; i < blockPixels; i++) {
-        const Rgb& color = colors[(indices >> (i * 2)) & 3];
-        bytes[i * 4] = static_cast<std::uint8_t>(color[0]);
-        bytes[i * 4 + 1] = static_cast<std::uint8_t>(color[1]);
-        bytes[i * 4 + 2] = static_cast<std::uint8_t>(color[2]);
-        bytes[i * 4 + 3] = 255;
-    }
-}
-
-void decodeAtcRgb(const std::byte* source, float* rgba) {
-    std::array<std::uint8_t, blockPixels * 4> bytes;
-    decodeAtcColorBytes(source, bytes);
-    decodeBytes(bytes, rgba);
-}
-
-void decodeAtcRgbaExplicit(const std::byte* source, float* rgba) {
-    std::array<std::uint8_t, blockPixels * 4> bytes;
-    decodeAtcColorBytes(source + 8, bytes);
-    bcdec__sharp_alpha_block(source, bytes.data() + 3, 16);
-    decodeBytes(bytes, rgba);
-}
-
-void decodeAtcRgbaInterpolated(const std::byte* source, float* rgba) {
-    std::array<std::uint8_t, blockPixels * 4> bytes;
-    decodeAtcColorBytes(source + 8, bytes);
-    bcdec__smooth_alpha_block(source, bytes.data() + 3, 16, 4);
-    decodeBytes(bytes, rgba);
-}
-
-void decodeBc4(const std::byte* source, float* rgba) {
-    std::array<std::uint8_t, blockPixels> red;
-    bcdec_bc4(source, red.data(), 4);
-    for (int i = 0; i < blockPixels; i++)
-        setGray(rgba + i * 4, unorm8(red[i]));
-}
-
-void decodeBc5(const std::byte* source, float* rgba) {
-    std::array<std::uint8_t, blockPixels * 2> redGreen;
-    bcdec_bc5(source, redGreen.data(), 8);
-    for (int i = 0; i < blockPixels; i++)
-        setPixel(rgba + i * 4, unorm8(redGreen[i * 2]), unorm8(redGreen[i * 2 + 1]), 0.0f, 1.0f);
+void setGray(float* rgba, float value) {
+    setPixel(rgba, value, value, value, 1.0f);
 }
 
 template <bool Signed>
@@ -183,42 +89,51 @@ void decodeBc6h(const std::byte* source, float* rgba) {
         setPixel(rgba + i * 4, rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2], 1.0f);
 }
 
-void decodeB8G8R8A8(const std::byte* source, float* rgba) {
+void decodeB8G8R8A8(const std::byte* source, std::uint8_t* rgba) {
     const auto* bytes = reinterpret_cast<const std::uint8_t*>(source);
-    setPixel(rgba, unorm8(bytes[2]), unorm8(bytes[1]), unorm8(bytes[0]), unorm8(bytes[3]));
+    setPixel(rgba, bytes[2], bytes[1], bytes[0], bytes[3]);
 }
 
-void decodeR8G8B8A8(const std::byte* source, float* rgba) {
-    const auto* bytes = reinterpret_cast<const std::uint8_t*>(source);
-    setPixel(rgba, unorm8(bytes[0]), unorm8(bytes[1]), unorm8(bytes[2]), unorm8(bytes[3]));
+void decodeR8G8B8A8(const std::byte* source, std::uint8_t* rgba) {
+    std::memcpy(rgba, source, 4);
 }
 
-void decodeR8(const std::byte* source, float* rgba) { setGray(rgba, unorm8(load<std::uint8_t>(source))); }
+void decodeR8(const std::byte* source, std::uint8_t* rgba) {
+    const auto value = load<std::uint8_t>(source);
+    setPixel<std::uint8_t>(rgba, value, value, value, 255);
+}
 
-void decodeA8(const std::byte* source, float* rgba) { setPixel(rgba, 0.0f, 0.0f, 0.0f, unorm8(load<std::uint8_t>(source))); }
+void decodeA8(const std::byte* source, std::uint8_t* rgba) {
+    setPixel<std::uint8_t>(rgba, 0, 0, 0, load<std::uint8_t>(source));
+}
 
-void decodeR8G8(const std::byte* source, float* rgba) {
+void decodeR8G8(const std::byte* source, std::uint8_t* rgba) {
     const auto* bytes = reinterpret_cast<const std::uint8_t*>(source);
-    setPixel(rgba, unorm8(bytes[0]), unorm8(bytes[1]), 0.0f, 1.0f);
+    setPixel<std::uint8_t>(rgba, bytes[0], bytes[1], 0, 255);
 }
 
 //! UE cooks PF_V8U8 as the red and green bytes minus 128.
-void decodeV8U8(const std::byte* source, float* rgba) {
-    setPixel(rgba, unorm8(static_cast<std::uint8_t>(load<std::int8_t>(source) + 128)), unorm8(static_cast<std::uint8_t>(load<std::int8_t>(source + 1) + 128)), 0.0f, 1.0f);
+void decodeV8U8(const std::byte* source, std::uint8_t* rgba) {
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(source);
+    setPixel<std::uint8_t>(rgba, bytes[0] ^ 0x80, bytes[1] ^ 0x80, 0, 255);
 }
 
-void decodeR16(const std::byte* source, float* rgba) { setGray(rgba, unorm16(load<std::uint16_t>(source))); }
-
-void decodeR16G16(const std::byte* source, float* rgba) {
-    setPixel(rgba, unorm16(load<std::uint16_t>(source)), unorm16(load<std::uint16_t>(source + 2)), 0.0f, 1.0f);
+void decodeR16(const std::byte* source, std::uint16_t* rgba) {
+    const auto value = load<std::uint16_t>(source);
+    setPixel<std::uint16_t>(rgba, value, value, value, 65535);
 }
 
-void decodeR16G16B16A16(const std::byte* source, float* rgba) {
-    setPixel(rgba, unorm16(load<std::uint16_t>(source)), unorm16(load<std::uint16_t>(source + 2)), unorm16(load<std::uint16_t>(source + 4)),
-             unorm16(load<std::uint16_t>(source + 6)));
+void decodeR16G16(const std::byte* source, std::uint16_t* rgba) {
+    setPixel<std::uint16_t>(rgba, load<std::uint16_t>(source), load<std::uint16_t>(source + 2), 0, 65535);
 }
 
-void decodeR16F(const std::byte* source, float* rgba) { setGray(rgba, half(load<std::uint16_t>(source))); }
+void decodeR16G16B16A16(const std::byte* source, std::uint16_t* rgba) {
+    std::memcpy(rgba, source, 8);
+}
+
+void decodeR16F(const std::byte* source, float* rgba) {
+    setGray(rgba, half(load<std::uint16_t>(source)));
+}
 
 void decodeR16G16F(const std::byte* source, float* rgba) {
     setPixel(rgba, half(load<std::uint16_t>(source)), half(load<std::uint16_t>(source + 2)), 0.0f, 1.0f);
@@ -229,9 +144,13 @@ void decodeR16G16B16A16F(const std::byte* source, float* rgba) {
              half(load<std::uint16_t>(source + 6)));
 }
 
-void decodeR32F(const std::byte* source, float* rgba) { setGray(rgba, load<float>(source)); }
+void decodeR32F(const std::byte* source, float* rgba) {
+    setGray(rgba, load<float>(source));
+}
 
-void decodeR32G32F(const std::byte* source, float* rgba) { setPixel(rgba, load<float>(source), load<float>(source + 4), 0.0f, 1.0f); }
+void decodeR32G32F(const std::byte* source, float* rgba) {
+    setPixel(rgba, load<float>(source), load<float>(source + 4), 0.0f, 1.0f);
+}
 
 void decodeR32G32B32F(const std::byte* source, float* rgba) {
     setPixel(rgba, load<float>(source), load<float>(source + 4), load<float>(source + 8), 1.0f);
@@ -306,6 +225,36 @@ std::optional<AstcMode> findAstcMode(EPixelFormat format) {
     }
 }
 
+template <class T, int TexelBytes, void (*Decode)(const std::byte* source, T* rgba)>
+void decodeTexels(const std::byte* __restrict source, int sizeX, int sizeY, T* __restrict rgba) {
+    const std::size_t count = static_cast<std::size_t>(sizeX) * sizeY;
+    for (std::size_t i = 0; i < count; i++)
+        Decode(source + i * TexelBytes, rgba + i * 4);
+}
+
+template <int BlockBytes, void (*Decode)(const std::byte* source, float* rgba)>
+void decodeBlocks(const std::byte* source, int sizeX, int sizeY, float* rgba) {
+    std::array<float, blockPixels * 4> block;
+    for (int y = 0; y < sizeY; y += 4)
+        for (int x = 0; x < sizeX; x += 4, source += BlockBytes) {
+            Decode(source, block.data());
+            const int rows = std::min(4, sizeY - y);
+            const int columns = std::min(4, sizeX - x);
+            for (int row = 0; row < rows; row++)
+                std::copy_n(block.data() + row * 16, columns * 4, rgba + (static_cast<std::size_t>(y + row) * sizeX + x) * 4);
+        }
+}
+
+//! UE stores at least 2x2 blocks per PVRTC mip.
+int countPvrtcBlocks(int size, int blockSize) {
+    return std::max((size + blockSize - 1) / blockSize, 2);
+}
+
+template <int BlockSizeX>
+void decodePvrtcSlice(const std::byte* source, int sizeX, int sizeY, std::uint8_t* rgba) {
+    decodePvrtc(source, countPvrtcBlocks(sizeX, BlockSizeX), countPvrtcBlocks(sizeY, 4), BlockSizeX == 8, sizeX, sizeY, rgba);
+}
+
 std::optional<FormatInfo> findFormat(EPixelFormat format) {
     switch (format) {
     case EPixelFormat::PF_DXT1:
@@ -319,15 +268,15 @@ std::optional<FormatInfo> findFormat(EPixelFormat format) {
     case EPixelFormat::PF_BC5:
         return FormatInfo{4, 4, 16, decodeBc5};
     case EPixelFormat::PF_BC6H:
-        return FormatInfo{4, 4, 16, decodeBc6h<false>};
+        return FormatInfo{4, 4, 16, decodeBlocks<16, decodeBc6h<false>>};
     case EPixelFormat::PF_BC6H_Signed:
-        return FormatInfo{4, 4, 16, decodeBc6h<true>};
+        return FormatInfo{4, 4, 16, decodeBlocks<16, decodeBc6h<true>>};
     case EPixelFormat::PF_BC7:
         return FormatInfo{4, 4, 16, decodeBc7};
     case EPixelFormat::PF_PVRTC2:
-        return FormatInfo{8, 4, 8, nullptr};
+        return FormatInfo{8, 4, 8, decodePvrtcSlice<8>};
     case EPixelFormat::PF_PVRTC4:
-        return FormatInfo{4, 4, 8, nullptr};
+        return FormatInfo{4, 4, 8, decodePvrtcSlice<4>};
     case EPixelFormat::PF_ATC_RGB:
         return FormatInfo{4, 4, 8, decodeAtcRgb};
     case EPixelFormat::PF_ATC_RGBA_E:
@@ -341,99 +290,118 @@ std::optional<FormatInfo> findFormat(EPixelFormat format) {
         return FormatInfo{4, 4, 16, decodeEtc2Rgba};
     case EPixelFormat::PF_ETC2_R11_EAC:
     case EPixelFormat::PF_ETC2_R11:
-        return FormatInfo{4, 4, 8, decodeEacR11};
+        return FormatInfo{4, 4, 8, decodeBlocks<8, decodeEacR11>};
     case EPixelFormat::PF_ETC2_RG11_EAC:
-        return FormatInfo{4, 4, 16, decodeEacRg11};
+        return FormatInfo{4, 4, 16, decodeBlocks<16, decodeEacRg11>};
     case EPixelFormat::PF_ASTC_4x4:
     case EPixelFormat::PF_ASTC_4x4_HDR:
     case EPixelFormat::PF_ASTC_4x4_NORM_RG:
-        return FormatInfo{4, 4, 16, nullptr};
+        return FormatInfo{4, 4, 16};
     case EPixelFormat::PF_ASTC_6x6:
     case EPixelFormat::PF_ASTC_6x6_HDR:
     case EPixelFormat::PF_ASTC_6x6_NORM_RG:
-        return FormatInfo{6, 6, 16, nullptr};
+        return FormatInfo{6, 6, 16};
     case EPixelFormat::PF_ASTC_8x8:
     case EPixelFormat::PF_ASTC_8x8_HDR:
     case EPixelFormat::PF_ASTC_8x8_NORM_RG:
-        return FormatInfo{8, 8, 16, nullptr};
+        return FormatInfo{8, 8, 16};
     case EPixelFormat::PF_ASTC_10x10:
     case EPixelFormat::PF_ASTC_10x10_HDR:
     case EPixelFormat::PF_ASTC_10x10_NORM_RG:
-        return FormatInfo{10, 10, 16, nullptr};
+        return FormatInfo{10, 10, 16};
     case EPixelFormat::PF_ASTC_12x12:
     case EPixelFormat::PF_ASTC_12x12_HDR:
     case EPixelFormat::PF_ASTC_12x12_NORM_RG:
-        return FormatInfo{12, 12, 16, nullptr};
+        return FormatInfo{12, 12, 16};
     case EPixelFormat::PF_ASTC_8x5:
-        return FormatInfo{8, 5, 16, nullptr};
+        return FormatInfo{8, 5, 16};
     case EPixelFormat::PF_ASTC_8x6:
-        return FormatInfo{8, 6, 16, nullptr};
+        return FormatInfo{8, 6, 16};
     case EPixelFormat::PF_ASTC_10x8:
-        return FormatInfo{10, 8, 16, nullptr};
+        return FormatInfo{10, 8, 16};
     case EPixelFormat::PF_B8G8R8A8:
-        return FormatInfo{1, 1, 4, decodeB8G8R8A8};
+        return FormatInfo{1, 1, 4, decodeTexels<std::uint8_t, 4, decodeB8G8R8A8>};
     case EPixelFormat::PF_R8G8B8A8:
-        return FormatInfo{1, 1, 4, decodeR8G8B8A8};
+        return FormatInfo{1, 1, 4, decodeTexels<std::uint8_t, 4, decodeR8G8B8A8>};
     case EPixelFormat::PF_G8:
     case EPixelFormat::PF_L8:
     case EPixelFormat::PF_R8:
-        return FormatInfo{1, 1, 1, decodeR8};
+        return FormatInfo{1, 1, 1, decodeTexels<std::uint8_t, 1, decodeR8>};
     case EPixelFormat::PF_A8:
-        return FormatInfo{1, 1, 1, decodeA8};
+        return FormatInfo{1, 1, 1, decodeTexels<std::uint8_t, 1, decodeA8>};
     case EPixelFormat::PF_R8G8:
-        return FormatInfo{1, 1, 2, decodeR8G8};
+        return FormatInfo{1, 1, 2, decodeTexels<std::uint8_t, 2, decodeR8G8>};
     case EPixelFormat::PF_V8U8:
-        return FormatInfo{1, 1, 2, decodeV8U8};
+        return FormatInfo{1, 1, 2, decodeTexels<std::uint8_t, 2, decodeV8U8>};
     case EPixelFormat::PF_G16:
-        return FormatInfo{1, 1, 2, decodeR16};
+        return FormatInfo{1, 1, 2, decodeTexels<std::uint16_t, 2, decodeR16>};
     case EPixelFormat::PF_G16R16:
-        return FormatInfo{1, 1, 4, decodeR16G16};
+        return FormatInfo{1, 1, 4, decodeTexels<std::uint16_t, 4, decodeR16G16>};
     case EPixelFormat::PF_A16B16G16R16:
     case EPixelFormat::PF_R16G16B16A16_UNORM:
-        return FormatInfo{1, 1, 8, decodeR16G16B16A16};
+        return FormatInfo{1, 1, 8, decodeTexels<std::uint16_t, 8, decodeR16G16B16A16>};
     case EPixelFormat::PF_R16F:
     case EPixelFormat::PF_R16F_FILTER:
-        return FormatInfo{1, 1, 2, decodeR16F};
+        return FormatInfo{1, 1, 2, decodeTexels<float, 2, decodeR16F>};
     case EPixelFormat::PF_G16R16F:
     case EPixelFormat::PF_G16R16F_FILTER:
-        return FormatInfo{1, 1, 4, decodeR16G16F};
+        return FormatInfo{1, 1, 4, decodeTexels<float, 4, decodeR16G16F>};
     case EPixelFormat::PF_FloatRGBA:
-        return FormatInfo{1, 1, 8, decodeR16G16B16A16F};
+        return FormatInfo{1, 1, 8, decodeTexels<float, 8, decodeR16G16B16A16F>};
     case EPixelFormat::PF_R32_FLOAT:
-        return FormatInfo{1, 1, 4, decodeR32F};
+        return FormatInfo{1, 1, 4, decodeTexels<float, 4, decodeR32F>};
     case EPixelFormat::PF_G32R32F:
-        return FormatInfo{1, 1, 8, decodeR32G32F};
+        return FormatInfo{1, 1, 8, decodeTexels<float, 8, decodeR32G32F>};
     case EPixelFormat::PF_R32G32B32F:
-        return FormatInfo{1, 1, 12, decodeR32G32B32F};
+        return FormatInfo{1, 1, 12, decodeTexels<float, 12, decodeR32G32B32F>};
     case EPixelFormat::PF_A32B32G32R32F:
-        return FormatInfo{1, 1, 16, decodeR32G32B32A32F};
+        return FormatInfo{1, 1, 16, decodeTexels<float, 16, decodeR32G32B32A32F>};
     case EPixelFormat::PF_FloatRGB:
     case EPixelFormat::PF_FloatR11G11B10:
-        return FormatInfo{1, 1, 4, decodeR11G11B10F};
+        return FormatInfo{1, 1, 4, decodeTexels<float, 4, decodeR11G11B10F>};
     case EPixelFormat::PF_A2B10G10R10:
-        return FormatInfo{1, 1, 4, decodeR10G10B10A2};
+        return FormatInfo{1, 1, 4, decodeTexels<float, 4, decodeR10G10B10A2>};
     case EPixelFormat::PF_R5G6B5_UNORM:
-        return FormatInfo{1, 1, 2, decodeB5G6R5};
+        return FormatInfo{1, 1, 2, decodeTexels<float, 2, decodeB5G6R5>};
     case EPixelFormat::PF_B5G5R5A1_UNORM:
-        return FormatInfo{1, 1, 2, decodeB5G5R5A1};
+        return FormatInfo{1, 1, 2, decodeTexels<float, 2, decodeB5G5R5A1>};
     case EPixelFormat::PF_B4G4R4A4:
-        return FormatInfo{1, 1, 2, decodeB4G4R4A4};
+        return FormatInfo{1, 1, 2, decodeTexels<float, 2, decodeB4G4R4A4>};
     case EPixelFormat::PF_R9G9B9EXP5:
-        return FormatInfo{1, 1, 4, decodeR9G9B9E5};
+        return FormatInfo{1, 1, 4, decodeTexels<float, 4, decodeR9G9B9E5>};
     default:
         return std::nullopt;
     }
 }
 
-bool isPvrtc(EPixelFormat format) { return format == EPixelFormat::PF_PVRTC2 || format == EPixelFormat::PF_PVRTC4; }
-
-//! UE stores at least 2x2 blocks per PVRTC mip.
-int countBlocks(EPixelFormat format, int size, int blockSize) {
-    const int blocks = (size + blockSize - 1) / blockSize;
-    return isPvrtc(format) ? std::max(blocks, 2) : blocks;
+bool isPvrtc(EPixelFormat format) {
+    return format == EPixelFormat::PF_PVRTC2 || format == EPixelFormat::PF_PVRTC4;
 }
 
-std::optional<std::string> decodeAstc(const PixelLayout& layout, const FormatInfo& info, const AstcMode& mode, std::span<const std::byte> data, DecodedImage& image) {
+int countBlocks(EPixelFormat format, int size, int blockSize) {
+    return isPvrtc(format) ? countPvrtcBlocks(size, blockSize) : (size + blockSize - 1) / blockSize;
+}
+
+RgbaPixels allocatePixels(EPixelFormat format, std::size_t size) {
+    const std::optional<FormatInfo> info = findFormat(format);
+    if (!info)
+        return PixelBuffer<float>(size);
+    return std::visit([size]<class T>(DecodeSlice<T>) -> RgbaPixels { return PixelBuffer<T>(size); }, info->decode);
+}
+
+float toFloat(std::uint8_t value) {
+    return static_cast<float>(value) / 255.0f;
+}
+
+float toFloat(std::uint16_t value) {
+    return static_cast<float>(value) / 65535.0f;
+}
+
+float toFloat(float value) {
+    return value;
+}
+
+std::optional<std::string> decodeAstc(const PixelLayout& layout, const FormatInfo& info, const AstcMode& mode, std::span<const std::byte> data, float* rgba) {
     astcenc_config config;
     astcenc_error status = astcenc_config_init(mode.profile, info.blockSizeX, info.blockSizeY, 1, ASTCENC_PRE_FASTEST, ASTCENC_FLG_DECOMPRESS_ONLY, &config);
     if (status != ASTCENC_SUCCESS)
@@ -446,7 +414,7 @@ std::optional<std::string> decodeAstc(const PixelLayout& layout, const FormatInf
     const std::size_t sliceSize = layout.getSliceSize();
     const std::size_t slicePixels = static_cast<std::size_t>(layout.sizeX) * layout.sizeY;
     for (int slice = 0; slice < layout.slices; slice++) {
-        void* pixels = image.rgba.data() + slice * slicePixels * 4;
+        void* pixels = rgba + slice * slicePixels * 4;
         astcenc_image target{static_cast<unsigned>(layout.sizeX), static_cast<unsigned>(layout.sizeY), 1, ASTCENC_TYPE_F32, &pixels};
         const auto* source = reinterpret_cast<const std::uint8_t*>(data.data()) + slice * sliceSize;
         status = astcenc_decompress_image(context.get(), source, sliceSize, &target, &mode.swizzle, 0);
@@ -466,7 +434,21 @@ std::size_t PixelLayout::getSliceSize() const {
     return static_cast<std::size_t>(countBlocks(format, sizeX, info->blockSizeX)) * countBlocks(format, sizeY, info->blockSizeY) * info->blockBytes;
 }
 
-bool isDecodable(EPixelFormat format) { return findFormat(format).has_value(); }
+DecodedImage::DecodedImage(EPixelFormat format, int sizeX, int sizeY, int slices)
+    : sizeX(sizeX), sizeY(sizeY), slices(slices), rgba(allocatePixels(format, static_cast<std::size_t>(sizeX) * sizeY * slices * 4)) {}
+
+std::array<float, 4> DecodedImage::getPixel(int x, int y, int slice) const {
+    return std::visit(
+        [offset = getOffset(x, y, slice)](const auto& pixels) {
+            const auto* pixel = pixels.data() + offset;
+            return std::array<float, 4>{toFloat(pixel[0]), toFloat(pixel[1]), toFloat(pixel[2]), toFloat(pixel[3])};
+        },
+        rgba);
+}
+
+bool isDecodable(EPixelFormat format) {
+    return findFormat(format).has_value();
+}
 
 ConversionResult<DecodedImage> decodePixels(const PixelLayout& layout, std::span<const std::byte> data) {
     const std::optional<FormatInfo> info = findFormat(layout.format);
@@ -476,38 +458,25 @@ ConversionResult<DecodedImage> decodePixels(const PixelLayout& layout, std::span
         return conversionFailure(std::format("the image is {}x{}x{}", layout.sizeX, layout.sizeY, layout.slices));
     if (data.size() < layout.getSize())
         return conversionFailure(std::format("the image needs {} bytes but has {}", layout.getSize(), data.size()));
-    DecodedImage image{layout.sizeX, layout.sizeY, layout.slices, {}};
-    image.rgba.resize(static_cast<std::size_t>(layout.sizeX) * layout.sizeY * layout.slices * 4);
+    DecodedImage image(layout.format, layout.sizeX, layout.sizeY, layout.slices);
     if (const std::optional<AstcMode> mode = findAstcMode(layout.format)) {
-        const std::optional<std::string> error = decodeAstc(layout, *info, *mode, data, image);
+        const std::optional<std::string> error = decodeAstc(layout, *info, *mode, data, std::get<PixelBuffer<float>>(image.rgba).data());
         if (error)
             return conversionFailure(*error);
         return image;
     }
-    const int blocksX = countBlocks(layout.format, layout.sizeX, info->blockSizeX);
-    const int blocksY = countBlocks(layout.format, layout.sizeY, info->blockSizeY);
-    if (isPvrtc(layout.format)) {
-        if (!std::has_single_bit(static_cast<unsigned>(blocksX)) || !std::has_single_bit(static_cast<unsigned>(blocksY)))
-            return conversionFailure(std::format("a PVRTC image of {}x{} blocks is not a power of two", blocksX, blocksY));
-        const std::size_t slicePixels = static_cast<std::size_t>(layout.sizeX) * layout.sizeY;
-        for (int slice = 0; slice < layout.slices; slice++)
-            decodePvrtc(data.data() + slice * layout.getSliceSize(), blocksX, blocksY, layout.format == EPixelFormat::PF_PVRTC2, layout.sizeX, layout.sizeY,
-                        image.rgba.data() + slice * slicePixels * 4);
-        return image;
-    }
-    const std::byte* source = data.data();
-    Block block;
-    for (int slice = 0; slice < layout.slices; slice++)
-        for (int blockY = 0; blockY < blocksY; blockY++)
-            for (int blockX = 0; blockX < blocksX; blockX++, source += info->blockBytes) {
-                info->decode(source, block.data());
-                const int rows = std::min(info->blockSizeY, layout.sizeY - blockY * info->blockSizeY);
-                const int columns = std::min(info->blockSizeX, layout.sizeX - blockX * info->blockSizeX);
-                for (int row = 0; row < rows; row++) {
-                    const std::size_t pixel = (static_cast<std::size_t>(slice) * layout.sizeY + blockY * info->blockSizeY + row) * layout.sizeX + blockX * info->blockSizeX;
-                    std::copy_n(block.data() + row * info->blockSizeX * 4, columns * 4, image.rgba.data() + pixel * 4);
-                }
-            }
+    const auto blocksX = static_cast<unsigned>(countBlocks(layout.format, layout.sizeX, info->blockSizeX));
+    const auto blocksY = static_cast<unsigned>(countBlocks(layout.format, layout.sizeY, info->blockSizeY));
+    if (isPvrtc(layout.format) && (!std::has_single_bit(blocksX) || !std::has_single_bit(blocksY)))
+        return conversionFailure(std::format("a PVRTC image of {}x{} blocks is not a power of two", blocksX, blocksY));
+    const std::size_t sliceSize = layout.getSliceSize();
+    std::visit(
+        [&]<class T>(DecodeSlice<T> decode) {
+            T* rgba = std::get<PixelBuffer<T>>(image.rgba).data();
+            for (int slice = 0; slice < layout.slices; slice++)
+                decode(data.data() + slice * sliceSize, layout.sizeX, layout.sizeY, rgba + image.getOffset(0, 0, slice));
+        },
+        info->decode);
     return image;
 }
 

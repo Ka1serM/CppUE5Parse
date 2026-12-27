@@ -20,7 +20,7 @@ target_include_directories(ue5parse_simde SYSTEM INTERFACE simde)
 add_library(simde::simde ALIAS ue5parse_simde)
 
 # ooz: the Oodle decoders. OOZ_BUILD_DLL removes its main() and its DLL loading.
-add_library(ue5parse_ooz STATIC ooz/kraken.cpp ooz/bitknit.cpp ooz/lzna.cpp)
+add_library(ue5parse_ooz STATIC ooz/kraken.cpp ooz/kraken_block_size.cpp ooz/bitknit.cpp ooz/lzb16.cpp ooz/lzna.cpp)
 target_include_directories(ue5parse_ooz SYSTEM PRIVATE ooz)
 target_link_libraries(ue5parse_ooz PRIVATE simde::simde)
 #! OOZ_BUILD_DLL removes the main() and the DLL loading of ooz.
@@ -113,6 +113,12 @@ add_library(ue5parse_astcenc STATIC ${astcenc_names})
 target_include_directories(ue5parse_astcenc SYSTEM PUBLIC astc-encoder/Source)
 target_compile_definitions(ue5parse_astcenc PRIVATE ASTCENC_DECOMPRESS_ONLY)
 target_compile_options(ue5parse_astcenc PRIVATE -w)
+
+# fpnge: the PNG encoder.
+add_library(ue5parse_fpnge STATIC fpnge/fpnge.cc)
+target_include_directories(ue5parse_fpnge SYSTEM PUBLIC fpnge)
+#! SSE4.1 is the minimum of fpnge. On x86-64 it selects AVX2 or AVX-512 at run time.
+target_compile_options(ue5parse_fpnge PRIVATE -w -msse4.1)
 
 # unordered_dense: one header.
 add_library(ue5parse_unordered_dense INTERFACE)

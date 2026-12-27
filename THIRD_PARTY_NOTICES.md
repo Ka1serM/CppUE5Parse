@@ -10,10 +10,11 @@ CppUE5Parse builds these projects from `external/`. Each one keeps its own licen
 | [libdeflate](https://github.com/ebiggers/libdeflate) | zlib and deflate | MIT |
 | [LZ4](https://github.com/lz4/lz4) | LZ4 | BSD-2-Clause (`lib/`) |
 | [Brotli](https://github.com/google/brotli) | Brotli | MIT |
-| [ooz](https://github.com/zao/ooz) | Oodle Kraken, Mermaid, Selkie, Leviathan, BitKnit and LZNA | **GPL-3.0** |
+| [ooz](https://github.com/Ka1serM/ooz) | Oodle Kraken, Mermaid, Selkie, Leviathan, LZB16, BitKnit and LZNA | **GPL-3.0** |
 | [CityHash](https://github.com/google/cityhash) | name hashes | MIT |
 | [bcdec](https://github.com/iOrange/bcdec) | BC1 to BC7 texture decoding (`CppUE5Parse::TextureConversion`) | MIT or Unlicense |
 | [astc-encoder](https://github.com/ARM-software/astc-encoder) | ASTC texture decoding (`CppUE5Parse::TextureConversion`) | Apache-2.0 |
+| [fpnge](https://github.com/veluca93/fpnge) | PNG encoding (`CppUE5Parse::TextureConversion`) | Apache-2.0 |
 | [unordered_dense](https://github.com/martinus/unordered_dense) | hash maps | MIT |
 | [ACL](https://github.com/nfrechette/acl) | animation decompression | MIT |
 | [dxil-spirv](https://github.com/HansKristian-Work/dxil-spirv) | D3D shaders to SPIR-V (`CppUE5Parse::Conversion`) | MIT |
