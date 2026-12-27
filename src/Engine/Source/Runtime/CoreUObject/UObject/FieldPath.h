@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/Source/Runtime/Core/Templates/TypeHash.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/Field.h"
 #include "Engine/Source/Runtime/CoreUObject/UObject/WeakObjectPtr.h"
 
@@ -18,8 +19,13 @@ struct FFieldPath {
         ResolvedOwner.Reset();
         Path.Empty();
     }
-    bool operator==(const FFieldPath& Other) const { return Get() == Other.Get(); }
-    friend uint32 GetTypeHash(const FFieldPath& FieldPath) { return static_cast<uint32>(reinterpret_cast<uintptr_t>(FieldPath.Get()) >> 4); }
+    bool operator==(const FFieldPath& Other) const { return ResolvedOwner == Other.ResolvedOwner && Path == Other.Path; }
+    friend uint32 GetTypeHash(const FFieldPath& FieldPath) {
+        uint32 Hash = 0;
+        for (const FName& Segment : FieldPath.Path)
+            Hash = HashCombine(Hash, GetTypeHash(Segment));
+        return Hash;
+    }
 
     mutable FField* ResolvedField = nullptr;
     mutable FWeakObjectPtr ResolvedOwner;

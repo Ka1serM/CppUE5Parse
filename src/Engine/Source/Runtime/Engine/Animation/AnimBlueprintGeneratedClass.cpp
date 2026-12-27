@@ -52,6 +52,10 @@ void UAnimBlueprintGeneratedClass::SerializeDefaultObject(UObject* Object, FArch
     Super::SerializeDefaultObject(Object, Ar);
     BuildLinkTargets(Object);
     BuildConstantProperties();
+    if (AnimNodeData.Num() > 0 && GetNodeDataClass()->ConstantProperties.IsEmpty()) {
+        ReportLoadProblem("anim.node_constants_missing", GetPathName());
+        return;
+    }
     GenerateAnimationBlueprintFunctions();
     LinkFunctionsToDefaultObjectNodes(Object);
     if (UsesClassPropertyAccessLibrary())

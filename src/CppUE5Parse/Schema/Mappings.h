@@ -88,7 +88,6 @@ struct StructSchema {
     std::uint16_t propertyCount = 0;
     std::span<const PropertyInfo> properties;
     std::span<const PropertyInfo* const> slots;
-    std::span<const FName> nameChain;
 };
 
 const PropertyInfo* findProperty(const StructSchema& schema, std::uint32_t index);

@@ -20,6 +20,9 @@
 
 namespace ue5parse {
 
+//! How a package import finds its export: by a hash in the package, by a hash in the index itself, or by the index that the export stores too.
+enum class PackageImportKind : std::uint8_t { HashTable, HashInIndex, GlobalIndex };
+
 struct ZenPackageHeader {
     PackageHeader common;
     std::vector<FPackageObjectIndex> imports;
@@ -27,12 +30,13 @@ struct ZenPackageHeader {
     std::vector<FPackageId> importedPackages;
     std::vector<FName> importedPackageNames;
     std::vector<std::uint64_t> publicExportHashes;
-    bool exportHashInImportIndex = false;
+    PackageImportKind importKind = PackageImportKind::HashTable;
+    std::optional<std::uint64_t> bulkDataMapOffset;
 };
 
 std::uint32_t peekZenHeaderSize(std::span<const std::byte> summary, EGame game);
 
-Result<ZenPackageHeader> parseZenPackageHeader(std::span<const std::byte> bytes, EGame game, const PackageStoreEntry* storeEntry,
+Result<ZenPackageHeader> parseZenPackageHeader(std::span<const std::byte> bytes, EGame game, const std::optional<PackageStoreEntry>& storeEntry,
                                                std::span<const FName> globalNames);
 
 class ZenPackage final : public Package {
@@ -55,6 +59,8 @@ private:
     struct HashLookup;
 
     ResolvedObject resolveImport(std::size_t importIndex, std::stop_token stop) const;
+    ResolvedObject resolveGlobalImport(std::size_t importIndex, std::stop_token stop) const;
+    Result<const Package*> loadImportedPackage(std::size_t packageIndex, std::stop_token stop) const;
     const FPackageObjectIndex* findImport(std::int32_t packageIndex) const;
     const HashLookup& getHashLookup() const;
     std::optional<ChunkLocation> findBulkData(EIoChunkType type, std::uint8_t cookedIndex) const;
@@ -66,7 +72,7 @@ private:
     std::vector<FPackageId> importedPackages;
     std::vector<FName> importedPackageNames;
     std::vector<std::uint64_t> publicExportHashes;
-    bool exportHashInImportIndex;
+    PackageImportKind importKind;
     std::unique_ptr<std::atomic<const Package*>[]> imported;
     std::unique_ptr<HashLookup> hashLookup;
 };

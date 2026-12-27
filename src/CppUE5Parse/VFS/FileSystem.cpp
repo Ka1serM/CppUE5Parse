@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <climits>
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include "CppUE5Parse/Core/ByteReader.h"
 #include "CppUE5Parse/Core/Check.h"
 #include "CppUE5Parse/Core/FName.h"
+#include "CppUE5Parse/Core/HashIndex.h"
 #include "CppUE5Parse/Core/Text.h"
 #include "CppUE5Parse/GameTypes/DragonSword/DragonSwordIndex.h"
 #include "CppUE5Parse/GameTypes/PUBGMobile/PUBGMobileCrypto.h"
@@ -108,9 +110,9 @@ Result<std::uint32_t> addFileName(DirectoryTree& tree, std::string_view name) {
         return fail(ErrorCode::InvalidData, "addFileName.size");
     std::uint32_t at = static_cast<std::uint32_t>(tree.fileNames.size());
     std::uint16_t size = static_cast<std::uint16_t>(name.size());
-    tree.fileNames.resize(at + 2 + name.size());
-    std::memcpy(tree.fileNames.data() + at, &size, 2);
-    std::memcpy(tree.fileNames.data() + at + 2, name.data(), name.size());
+    std::array<char, 2> sizeBytes = std::bit_cast<std::array<char, 2>>(size);
+    tree.fileNames.insert(tree.fileNames.end(), sizeBytes.begin(), sizeBytes.end());
+    tree.fileNames.insert(tree.fileNames.end(), name.begin(), name.end());
     return at;
 }
 
@@ -165,11 +167,25 @@ private:
     ankerl::unordered_dense::map<std::uint64_t, std::uint32_t> byHash;
 };
 
+constexpr std::string_view relativeRoot = "../../../";
+
+std::string_view removeRelativeRoot(std::string_view path) {
+    std::size_t found = path.find(relativeRoot);
+    return found == std::string_view::npos ? path : path.substr(found + relativeRoot.size());
+}
+
+bool isPlainMountPoint(std::string_view mountPoint) {
+    return mountPoint.empty() || (mountPoint.ends_with('/') && !mountPoint.starts_with('/') && !mountPoint.contains("//"));
+}
+
+bool isPlainPathComponent(std::string_view name) {
+    return !name.contains('/') && !name.ends_with("..");
+}
+
 //! Need for Speed Mobile and UE6 keep the part of each full path after the first "../../../", as CUE4Parse does.
 Result<void> parseNeedForSpeedMobileDirectoryIndex(std::string_view mountPoint, std::span<const FIoDirectoryIndexEntry> directories,
-                                                   std::span<const FIoFileIndexEntry> files, std::span<const std::string_view> strings,
-                                                   std::size_t chunkCount, Arena& storage, DirectoryTree& tree) {
-    constexpr std::string_view relativeRoot = "../../../";
+                                                   std::span<const FIoFileIndexEntry> files, std::span<const std::string_view> strings, std::size_t chunkCount,
+                                                   Arena& storage, DirectoryTree& tree) {
     tree.mountPoint = {};
     DirectoryBuilder builder(tree, storage);
     std::vector<std::uint8_t> visitedDirectories(directories.size(), 0);
@@ -205,10 +221,7 @@ Result<void> parseNeedForSpeedMobileDirectoryIndex(std::string_view mountPoint, 
             if (files[file].userData >= chunkCount)
                 return fail(ErrorCode::InvalidData, "parseDirectoryIndex.chunk");
             std::string fullPath = path + std::string(name);
-            std::string_view kept = fullPath;
-            std::size_t found = kept.find(relativeRoot);
-            if (found != std::string_view::npos)
-                kept.remove_prefix(found + relativeRoot.size());
+            std::string_view kept = removeRelativeRoot(fullPath);
             std::size_t slash = kept.rfind('/');
             std::uint32_t parent = slash == std::string_view::npos ? 0 : builder.add(kept.substr(0, slash));
             Result<void> added = builder.addFile(parent, slash == std::string_view::npos ? kept : kept.substr(slash + 1), files[file].userData);
@@ -240,12 +253,19 @@ Result<void> parseDirectoryIndex(std::span<const std::byte> stored, std::size_t 
         return std::unexpected(reader.getError());
     std::vector<std::uint32_t> fileNameOf(strings.size(), none);
     std::vector<std::uint64_t> stringHashes(strings.size());
-    for (std::size_t i = 0; i < strings.size(); i++)
+    std::size_t fileNamesSize = 0;
+    for (std::size_t i = 0; i < strings.size(); i++) {
         stringHashes[i] = hashName(strings[i]);
+        fileNamesSize += sizeof(std::uint16_t) + strings[i].size();
+    }
     if (directories.empty())
         return {};
-    if (game == EGame::GAME_NeedForSpeedMobile || game >= EGame::GAME_UE6_0)
-        return parseNeedForSpeedMobileDirectoryIndex(tree.mountPoint, directories, files, strings, chunkCount, storage, tree);
+    if (game == EGame::GAME_NeedForSpeedMobile || game >= EGame::GAME_UE6_0) {
+        std::string_view keptMountPoint = removeRelativeRoot(tree.mountPoint);
+        if (!isPlainMountPoint(keptMountPoint) || !std::ranges::all_of(strings, isPlainPathComponent))
+            return parseNeedForSpeedMobileDirectoryIndex(tree.mountPoint, directories, files, strings, chunkCount, storage, tree);
+        tree.mountPoint = keptMountPoint;
+    }
 
     auto getString = [&](std::uint32_t name, std::string_view& text) {
         if (name == none) {
@@ -263,6 +283,7 @@ Result<void> parseDirectoryIndex(std::span<const std::byte> stored, std::size_t 
     std::vector<std::uint64_t> directoryHashes(directories.size(), 0);
     std::vector<std::uint8_t> visitedDirectories(directories.size(), 0);
     std::vector<std::uint8_t> visitedFiles(files.size(), 0);
+    tree.fileNames.reserve(fileNamesSize);
     tree.files.reserve(files.size());
     tree.pathHashes.reserve(files.size());
 
@@ -313,7 +334,6 @@ Result<void> parseDirectoryIndex(std::span<const std::byte> stored, std::size_t 
             stack.push_back(child);
         }
     }
-    tree.fileNames.shrink_to_fit();
     return {};
 }
 
@@ -356,12 +376,12 @@ struct MountInput {
     EGame game;
 };
 
-Result<MountedArchive> mountIoStore(const FileSource& tocFile, MountInput& input) {
-    Result<IoStoreToc> toc = readToc(tocFile, input.game);
+Result<MountedArchive> mountIoStore(std::unique_ptr<FileSource> tocFile, MountInput& input) {
+    Result<IoStoreToc> toc = readToc(std::move(tocFile), input.game);
     if (!toc)
         return std::unexpected(toc.error());
 
-    std::string_view tocName = tocFile.getName();
+    std::string_view tocName = toc->getName();
     std::string_view base = tocName.substr(0, tocName.size() - std::string_view(".utoc").size());
     std::vector<std::unique_ptr<FileSource>> partitions;
     for (std::uint32_t i = 0; i < toc->getPartitionCount(); i++) {
@@ -388,6 +408,9 @@ Result<MountedArchive> mountIoStore(const FileSource& tocFile, MountInput& input
     archive.kind = ArchiveKind::IoStore;
     archive.priority = getReadOrder(tocName);
     archive.ioStore = std::make_unique<IoStoreContainer>(std::move(*toc), std::move(partitions), std::move(decompressors), input.decryptor);
+    Result<void> chunkIds = archive.ioStore->decryptChunkIds();
+    if (!chunkIds)
+        return std::unexpected(chunkIds.error());
 
     const IoStoreToc& parsed = archive.ioStore->getToc();
     if (!parsed.isIndexed() || !parsed.hasDirectoryIndex())
@@ -425,7 +448,7 @@ Result<std::uint32_t> copyNonEncodedEntry(const PakPrimaryIndex& primary, std::i
     return static_cast<std::uint32_t>(entries.entries.size() - 1);
 }
 
-//! Crystal of Atlan leaves files out of the directory index and lists them in a path hash map after it; CUE4Parse names the files that it cannot recover by their hash.
+//! Crystal of Atlan lists files that are not in the directory index in a path hash map after it; CUE4Parse names unknown files by their hash.
 Result<void> addCrystalOfAtlanHashedFiles(ByteReader& reader, const FPakInfo& info, const PakPrimaryIndex& primary,
                                           const ankerl::unordered_dense::set<std::int32_t>& usedLocations, Arena& storage, DirectoryBuilder& builder,
                                           DirectoryTree& tree, PakEntries& entries) {
@@ -469,7 +492,8 @@ Result<void> parseFlatPakDirectoryIndex(std::span<const std::byte> index, const 
         return std::unexpected(reader.getError());
     if (directoryCount < 0 || fileCount < 0 || restartInterval <= 0 || directoryBlobSize < 0 || fileBlobSize < 0 || hashCount < 0)
         return fail(ErrorCode::InvalidData, "parseFlatPakDirectoryIndex.header");
-    std::size_t anchorCount = (static_cast<std::size_t>(directoryCount) + static_cast<std::size_t>(restartInterval) - 1) / static_cast<std::size_t>(restartInterval);
+    std::size_t anchorCount =
+        (static_cast<std::size_t>(directoryCount) + static_cast<std::size_t>(restartInterval) - 1) / static_cast<std::size_t>(restartInterval);
     reader.skip(static_cast<std::size_t>(hashCount) * (8 + 4) + (anchorCount + 1) * 4);
     if (reader.hasFailed() || reader.getRemaining() / 4 < static_cast<std::size_t>(directoryCount) + 2 * static_cast<std::size_t>(fileCount) + 2)
         return fail(ErrorCode::InvalidData, "parseFlatPakDirectoryIndex.size");
@@ -773,8 +797,8 @@ std::uint32_t readGameForPeaceCount(ByteReader& reader, std::size_t elementSize)
 }
 
 //! Older Game for Peace paks store the entries first and a directory index after the index, which starts with its own size.
-Result<void> parseGameForPeaceIndex(ByteReader& reader, const FileSource& file, FPakInfo& info, const Decryptor* decryptor, Arena& storage,
-                                    DirectoryTree& tree, PakEntries& entries) {
+Result<void> parseGameForPeaceIndex(ByteReader& reader, const FileSource& file, FPakInfo& info, const Decryptor* decryptor, Arena& storage, DirectoryTree& tree,
+                                    PakEntries& entries) {
     std::uint32_t count = reader.readCount(8);
     entries.entries.reserve(count);
     for (std::uint32_t i = 0; i < count && !reader.hasFailed(); i++) {
@@ -793,8 +817,8 @@ Result<void> parseGameForPeaceIndex(ByteReader& reader, const FileSource& file, 
         return readSize;
     if (directorySize < 0)
         return fail(ErrorCode::InvalidData, "parseGameForPeaceIndex.size", sizeOffset);
-    Result<std::vector<std::byte>> directoryBytes = readPakIndex(file, info, sizeOffset + sizeof(directorySize), static_cast<std::uint64_t>(directorySize),
-                                                                 decryptor, EncryptedPart::PakDirectoryIndex);
+    Result<std::vector<std::byte>> directoryBytes =
+        readPakIndex(file, info, sizeOffset + sizeof(directorySize), static_cast<std::uint64_t>(directorySize), decryptor, EncryptedPart::PakDirectoryIndex);
     if (!directoryBytes)
         return std::unexpected(directoryBytes.error());
     ByteReader directories{*directoryBytes};
@@ -948,13 +972,13 @@ Result<void> readLegacyTree(const FileSource& file, std::span<const std::byte> i
     return parsePakLegacyIndex(reader, info, *archive.storage, archive.tree, entries);
 }
 
-Result<void> readPathHashTree(const FileSource& file, std::span<const std::byte> index, FPakInfo& info, const MountInput& input,
-                              MountedArchive& archive, PakEntries& entries) {
+Result<void> readPathHashTree(const FileSource& file, std::span<const std::byte> index, FPakInfo& info, const MountInput& input, MountedArchive& archive,
+                              PakEntries& entries) {
     Result<PakPrimaryIndex> primary = parsePakPrimaryIndex(index, info);
     if (!primary)
         return std::unexpected(primary.error());
-    Result<std::vector<std::byte>> directoryBytes = readPakIndex(file, info, primary->directoryIndexOffset, primary->directoryIndexSize, input.decryptor,
-                                                                       EncryptedPart::PakDirectoryIndex);
+    Result<std::vector<std::byte>> directoryBytes =
+        readPakIndex(file, info, primary->directoryIndexOffset, primary->directoryIndexSize, input.decryptor, EncryptedPart::PakDirectoryIndex);
     if (!directoryBytes)
         return std::unexpected(directoryBytes.error());
     if (info.game == EGame::GAME_DragonSwordAwakening) {
@@ -1157,8 +1181,11 @@ Result<ArchiveSet> readArchives(std::vector<std::unique_ptr<FileSource>> sources
     }
 
     std::vector<std::unique_ptr<FileSource>> rootFiles(roots.size());
-    for (std::size_t i = 0; i < roots.size(); i++)
+    std::vector<std::string> rootNames(roots.size());
+    for (std::size_t i = 0; i < roots.size(); i++) {
         rootFiles[i] = std::move(sources[roots[i]]);
+        rootNames[i] = rootFiles[i]->getName();
+    }
     std::vector<std::optional<Result<MountedArchive>>> results(roots.size());
     MountInput input{sources, index, set.decryptor.get(), *set.codecs, game};
     tbb::parallel_for(std::size_t(0), roots.size(), [&](std::size_t i) {
@@ -1171,7 +1198,7 @@ Result<ArchiveSet> readArchives(std::vector<std::unique_ptr<FileSource>> sources
         else if (isPakName(rootFiles[i]->getName(), game))
             results[i] = mountPak(rootFiles[i], input);
         else
-            results[i] = mountIoStore(*rootFiles[i], input);
+            results[i] = mountIoStore(std::move(rootFiles[i]), input);
     });
     if (stop.stop_requested())
         return fail(ErrorCode::Cancelled, "readArchives");
@@ -1179,7 +1206,7 @@ Result<ArchiveSet> readArchives(std::vector<std::unique_ptr<FileSource>> sources
     for (std::size_t i = 0; i < results.size(); i++) {
         Result<MountedArchive>& result = *results[i];
         if (!result) {
-            addProblem(rootFiles[i]->getName(), result.error());
+            addProblem(rootNames[i], result.error());
             continue;
         }
         std::uint32_t archiveIndex = static_cast<std::uint32_t>(set.archives.size());
@@ -1228,11 +1255,6 @@ struct ChunkIdHash {
     }
 };
 
-struct PathHash {
-    using is_avalanching = void;
-    std::uint64_t operator()(std::uint64_t hash) const noexcept { return hash; }
-};
-
 struct Candidate {
     std::uint32_t archive;
     std::uint32_t index;
@@ -1242,12 +1264,10 @@ struct ShardedCandidates {
     std::vector<Candidate> candidates;
     std::vector<std::size_t> shardStart;
 
-    std::span<const Candidate> getShard(std::size_t shard) const {
-        return std::span(candidates).subspan(shardStart[shard], shardStart[shard + 1] - shardStart[shard]);
-    }
+    std::span<Candidate> getShard(std::size_t shard) { return std::span(candidates).subspan(shardStart[shard], shardStart[shard + 1] - shardStart[shard]); }
 };
 
-ShardedCandidates scatterByShard(std::span<const std::vector<std::uint64_t>> hashes) {
+ShardedCandidates scatterByShard(std::span<const std::span<const std::uint64_t>> hashes) {
     std::size_t archiveCount = hashes.size();
     std::vector<std::size_t> cursors(archiveCount * shardCount, 0);
     tbb::parallel_for(std::size_t(0), archiveCount, [&](std::size_t archive) {
@@ -1272,89 +1292,123 @@ ShardedCandidates scatterByShard(std::span<const std::vector<std::uint64_t>> has
     result.candidates.resize(total);
     tbb::parallel_for(std::size_t(0), archiveCount, [&](std::size_t archive) {
         std::size_t* cursor = cursors.data() + archive * shardCount;
-        const std::vector<std::uint64_t>& archiveHashes = hashes[archive];
+        std::span<const std::uint64_t> archiveHashes = hashes[archive];
         for (std::size_t i = 0; i < archiveHashes.size(); i++)
             result.candidates[cursor[getShard(archiveHashes[i])]++] = Candidate{static_cast<std::uint32_t>(archive), static_cast<std::uint32_t>(i)};
     });
     return result;
 }
 
+bool isBetter(const MountedArchive& a, const MountedArchive& b) {
+    if (a.priority != b.priority)
+        return a.priority > b.priority;
+    std::uint64_t aId = a.ioStore != nullptr ? a.ioStore->getToc().getContainerId() : 0;
+    std::uint64_t bId = b.ioStore != nullptr ? b.ioStore->getToc().getContainerId() : 0;
+    if (aId != bId)
+        return aId > bId;
+    return a.name > b.name;
+}
+
 }
 
 struct FileSystem::Tables {
-    std::vector<ankerl::unordered_dense::map<FIoChunkId, ChunkLocation, ChunkIdHash>> chunks;
-    std::vector<ankerl::unordered_dense::map<std::uint64_t, std::uint32_t, PathHash>> paths;
+    std::vector<std::uint32_t> firstChunks;
+    std::vector<HashIndex> chunks;
+    std::vector<std::size_t> firstFiles;
+    std::vector<std::uint64_t> pathHashes;
+    std::vector<HashIndex> paths;
+
+    ChunkLocation getLocation(std::uint32_t chunk) const {
+        auto next = std::ranges::upper_bound(firstChunks, chunk);
+        return {static_cast<std::uint32_t>(next - firstChunks.begin() - 1), chunk - *(next - 1)};
+    }
 };
 
 FileSystem::FileSystem(ArchiveSet archives) : set(std::move(archives)), tables(std::make_unique<Tables>()) {
+    UE5PARSE_CHECK(set.archives.size() < none);
+    indexChunks();
+    indexFiles();
+}
+
+void FileSystem::indexChunks() {
     std::size_t archiveCount = set.archives.size();
-    UE5PARSE_CHECK(archiveCount < none);
+    tables->firstChunks.resize(archiveCount);
+    std::size_t chunkCount = 0;
+    for (std::size_t archive = 0; archive < archiveCount; archive++) {
+        tables->firstChunks[archive] = static_cast<std::uint32_t>(chunkCount);
+        const IoStoreContainer* container = set.archives[archive].ioStore.get();
+        chunkCount += container != nullptr ? container->getChunkCount() : 0;
+        UE5PARSE_CHECK(chunkCount < none);
+    }
 
-    auto isBetter = [&](std::uint32_t archive, std::uint32_t other) {
-        const MountedArchive& a = set.archives[archive];
-        const MountedArchive& b = set.archives[other];
-        if (a.priority != b.priority)
-            return a.priority > b.priority;
-        std::uint64_t aId = a.ioStore != nullptr ? a.ioStore->getToc().getContainerId() : 0;
-        std::uint64_t bId = b.ioStore != nullptr ? b.ioStore->getToc().getContainerId() : 0;
-        if (aId != bId)
-            return aId > bId;
-        return a.name > b.name;
-    };
-
-    std::vector<std::vector<std::uint64_t>> hashes(archiveCount);
+    std::vector<std::uint64_t> storage(chunkCount);
+    std::vector<std::span<const std::uint64_t>> hashes(archiveCount);
     tbb::parallel_for(std::size_t(0), archiveCount, [&](std::size_t archive) {
         const IoStoreContainer* container = set.archives[archive].ioStore.get();
         if (container == nullptr)
             return;
         const IoStoreToc& toc = container->getToc();
-        hashes[archive].resize(toc.getChunkCount());
-        for (std::size_t i = 0; i < toc.getChunkCount(); i++)
-            hashes[archive][i] = ChunkIdHash{}(toc.getChunkId(i));
+        std::span<std::uint64_t> archiveHashes = std::span(storage).subspan(tables->firstChunks[archive], toc.getChunkCount());
+        for (std::size_t i = 0; i < archiveHashes.size(); i++)
+            archiveHashes[i] = ChunkIdHash{}(toc.getChunkId(i));
+        hashes[archive] = archiveHashes;
     });
+
     ShardedCandidates chunks = scatterByShard(hashes);
     tables->chunks.resize(shardCount);
     tbb::parallel_for(std::size_t(0), shardCount, [&](std::size_t shard) {
         std::span<const Candidate> candidates = chunks.getShard(shard);
-        auto& map = tables->chunks[shard];
-        map.reserve(candidates.size());
+        HashIndex index(candidates.size());
         for (const Candidate& candidate : candidates) {
-            const FIoChunkId& id = set.archives[candidate.archive].ioStore->getToc().getChunkId(candidate.index);
-            auto [found, inserted] = map.try_emplace(id, ChunkLocation{candidate.archive, candidate.index});
-            if (!inserted && isBetter(candidate.archive, found->second.archive))
-                found->second = ChunkLocation{candidate.archive, candidate.index};
+            const MountedArchive& archive = set.archives[candidate.archive];
+            const FIoChunkId& id = archive.ioStore->getToc().getChunkId(candidate.index);
+            std::uint32_t chunk = tables->firstChunks[candidate.archive] + candidate.index;
+            std::uint32_t& kept = index.findOrAdd(hashes[candidate.archive][candidate.index], chunk,
+                                                  [&](std::uint32_t other) { return getChunkId(tables->getLocation(other)) == id; });
+            if (kept != chunk && isBetter(archive, set.archives[tables->getLocation(kept).archive]))
+                kept = chunk;
         }
+        tables->chunks[shard] = std::move(index);
     });
+}
 
+void FileSystem::indexFiles() {
+    std::size_t archiveCount = set.archives.size();
+    std::vector<std::span<const std::uint64_t>> hashes(archiveCount);
     for (std::size_t archive = 0; archive < archiveCount; archive++)
         hashes[archive] = set.archives[archive].tree.pathHashes;
     ShardedCandidates paths = scatterByShard(hashes);
-    hashes = {};
-    std::vector<ankerl::unordered_dense::map<std::uint64_t, Candidate, PathHash>> winners(shardCount);
-    tbb::parallel_for(std::size_t(0), shardCount, [&](std::size_t shard) {
-        std::span<const Candidate> candidates = paths.getShard(shard);
-        auto& map = winners[shard];
-        map.reserve(candidates.size());
-        for (const Candidate& candidate : candidates) {
-            std::uint64_t hash = set.archives[candidate.archive].tree.pathHashes[candidate.index];
-            auto [found, inserted] = map.try_emplace(hash, candidate);
-            if (!inserted && isBetter(candidate.archive, found->second.archive))
-                found->second = candidate;
-        }
-    });
+    UE5PARSE_CHECK(paths.candidates.size() < none);
 
-    std::vector<std::size_t> fileStart(shardCount + 1, 0);
-    for (std::size_t shard = 0; shard < shardCount; shard++)
-        fileStart[shard + 1] = fileStart[shard] + winners[shard].size();
-    files.resize(fileStart[shardCount]);
+    std::vector<std::span<const Candidate>> winners(shardCount);
     tables->paths.resize(shardCount);
     tbb::parallel_for(std::size_t(0), shardCount, [&](std::size_t shard) {
-        auto& map = tables->paths[shard];
-        map.reserve(winners[shard].size());
-        std::size_t next = fileStart[shard];
-        for (const auto& [hash, candidate] : winners[shard]) {
-            files[next] = set.archives[candidate.archive].tree.files[candidate.index];
-            map.emplace(hash, static_cast<std::uint32_t>(next));
+        std::span<Candidate> candidates = paths.getShard(shard);
+        HashIndex index(candidates.size());
+        std::uint32_t count = 0;
+        for (Candidate candidate : candidates) {
+            std::uint64_t hash = hashes[candidate.archive][candidate.index];
+            std::uint32_t kept =
+                index.findOrAdd(hash, count, [&](std::uint32_t other) { return hashes[candidates[other].archive][candidates[other].index] == hash; });
+            if (kept == count)
+                candidates[count++] = candidate;
+            else if (isBetter(set.archives[candidate.archive], set.archives[candidates[kept].archive]))
+                candidates[kept] = candidate;
+        }
+        winners[shard] = candidates.first(count);
+        tables->paths[shard] = std::move(index);
+    });
+
+    tables->firstFiles.resize(shardCount + 1);
+    for (std::size_t shard = 0; shard < shardCount; shard++)
+        tables->firstFiles[shard + 1] = tables->firstFiles[shard] + winners[shard].size();
+    files.resize(tables->firstFiles[shardCount]);
+    tables->pathHashes.resize(files.size());
+    tbb::parallel_for(std::size_t(0), shardCount, [&](std::size_t shard) {
+        std::size_t next = tables->firstFiles[shard];
+        for (const Candidate& winner : winners[shard]) {
+            files[next] = set.archives[winner.archive].tree.files[winner.index];
+            tables->pathHashes[next] = hashes[winner.archive][winner.index];
             next++;
         }
     });
@@ -1370,11 +1424,12 @@ FileSystem::~FileSystem() = default;
 
 std::optional<FileEntry> FileSystem::findFile(std::string_view path) const {
     std::uint64_t hash = hashPath(path);
-    const auto& map = tables->paths[getShard(hash)];
-    auto found = map.find(hash);
-    if (found == map.end())
+    std::size_t shard = getShard(hash);
+    std::size_t first = tables->firstFiles[shard];
+    std::optional<std::uint32_t> found = tables->paths[shard].find(hash, [&](std::uint32_t file) { return tables->pathHashes[first + file] == hash; });
+    if (!found)
         return std::nullopt;
-    return files[found->second];
+    return files[first + *found];
 }
 
 std::string_view FileSystem::writePath(const FileEntry& file, std::span<char> buffer) const {
@@ -1429,11 +1484,16 @@ Result<void> FileSystem::readFile(const FileEntry& file, std::uint64_t offset, s
 }
 
 std::optional<ChunkLocation> FileSystem::findChunk(const FIoChunkId& id) const {
-    const auto& map = tables->chunks[getShard(ChunkIdHash{}(id))];
-    auto found = map.find(id);
-    if (found == map.end())
+    std::uint64_t hash = ChunkIdHash{}(id);
+    std::optional<std::uint32_t> found =
+        tables->chunks[getShard(hash)].find(hash, [&](std::uint32_t chunk) { return getChunkId(tables->getLocation(chunk)) == id; });
+    if (!found)
         return std::nullopt;
-    return found->second;
+    return tables->getLocation(*found);
+}
+
+const FIoChunkId& FileSystem::getChunkId(ChunkLocation location) const {
+    return set.archives[location.archive].ioStore->getToc().getChunkId(location.chunk);
 }
 
 std::uint64_t FileSystem::getChunkSize(ChunkLocation location) const {

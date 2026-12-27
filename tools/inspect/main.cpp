@@ -206,7 +206,7 @@ int inspectPackages(const char* folder, EGame engine, const char* key, const cha
     std::printf("mounted %zu archives in %.3f s\n", files->getArchiveCount(), secondsSince(start));
 
     start = std::chrono::steady_clock::now();
-    Result<ScriptObjects> scripts = readScriptObjects(*files);
+    Result<ScriptObjects> scripts = readScriptObjects(*files, engine);
     if (!scripts) {
         printError("script objects", scripts.error());
         return 1;
@@ -239,7 +239,7 @@ int inspectPackages(const char* folder, EGame engine, const char* key, const cha
 
     if (path != nullptr) {
         FPackageId id = FPackageId::fromName(path);
-        std::optional<ChunkLocation> location = files->findChunk(FIoChunkId::create(id.value, 0, EIoChunkType::ExportBundleData));
+        std::optional<ChunkLocation> location = files->findChunk(FIoChunkId::create(id.value, 0, EIoChunkType::ExportBundleData, engine));
         if (!location) {
             std::printf("%s: no package chunk\n", path);
             return 1;
@@ -298,7 +298,7 @@ int inspectPackages(const char* folder, EGame engine, const char* key, const cha
             }
             return;
         }
-        if (store->find(packages[i].location.archive, packages[i].id) == nullptr)
+        if (!store->find(packages[i].location.archive, packages[i].id))
             missingStore++;
         exports += header->common.exports.size();
         imports += header->imports.size();
@@ -337,7 +337,7 @@ int inspectExports(const char* folder, EGame engine, const char* usmap, const ch
         return 1;
     }
     Result<Mappings> mappings = readMappings(**usmapFile, codecs);
-    Result<ScriptObjects> scripts = readScriptObjects(*files);
+    Result<ScriptObjects> scripts = readScriptObjects(*files, engine);
     Result<PackageStore> store = readPackageStore(*files, engine);
     if (!mappings || !scripts || !store) {
         std::printf("setup failed\n");
@@ -487,12 +487,12 @@ int inspectObject(const char* folder, EGame engine, const char* usmap, const cha
     if (!usmapFile)
         return 1;
     Result<Mappings> mappings = readMappings(**usmapFile, codecs);
-    Result<ScriptObjects> scripts = readScriptObjects(*files);
+    Result<ScriptObjects> scripts = readScriptObjects(*files, engine);
     Result<PackageStore> store = readPackageStore(*files, engine);
     if (!mappings || !scripts || !store)
         return 1;
     FPackageId id = FPackageId::fromName(packagePath);
-    std::optional<ChunkLocation> location = files->findChunk(FIoChunkId::create(id.value, 0, EIoChunkType::ExportBundleData));
+    std::optional<ChunkLocation> location = files->findChunk(FIoChunkId::create(id.value, 0, EIoChunkType::ExportBundleData, engine));
     if (!location)
         return 1;
     std::vector<std::byte> chunk(files->getChunkSize(*location));

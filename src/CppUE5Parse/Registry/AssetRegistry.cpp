@@ -1,6 +1,7 @@
 #include "CppUE5Parse/Registry/AssetRegistry.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "CppUE5Parse/Core/ByteReader.h"
 #include "CppUE5Parse/Core/FGuid.h"
@@ -26,6 +27,7 @@ enum Version : std::int32_t {
     AddedHeader = 16,
     MarshalledTextAsUTF8String = 19,
     MemoryMappedTagDataStore = 24,
+    MarshalledTextAsBlob = 25,
 };
 
 constexpr FGuid registryVersionGuid{0x717F9EE7, 0xE9B0493A, 0x88B39132, 0x1B388107};
@@ -165,6 +167,26 @@ struct Store {
     }
 };
 
+void readTextBlob(RegistryReader& registry, std::size_t count, std::size_t size, std::vector<std::string>& texts) {
+    ByteReader& reader = registry.reader;
+    const std::span<const std::byte> offsets = reader.readBytes(count * sizeof(std::uint32_t));
+    registry.align();
+    const std::span<const std::byte> blob = reader.readBytes(size);
+    if (reader.hasFailed())
+        return;
+    ByteReader offsetReader{offsets};
+    texts.reserve(count);
+    for (std::size_t i = 0; i < count; i++) {
+        const std::uint32_t offset = offsetReader.read<std::uint32_t>();
+        if (offset > blob.size()) {
+            reader.fail(ErrorCode::InvalidData, "AssetRegistry.store.textOffset");
+            return;
+        }
+        const char* text = reinterpret_cast<const char*>(blob.data()) + offset;
+        texts.emplace_back(text, strnlen(text, blob.size() - offset));
+    }
+}
+
 Result<void> readStore(RegistryReader& registry, Store& store) {
     ByteReader& reader = registry.reader;
     registry.align();
@@ -183,10 +205,13 @@ Result<void> readStore(RegistryReader& registry, Store& store) {
             registry.align();
     };
     if (textFirst) {
-        reader.skip(4);
+        const std::uint32_t textBytes = reader.read<std::uint32_t>();
         registry.align();
-        for (std::int32_t i = 0; i < nums[4] && !reader.hasFailed(); i++)
-            store.texts.push_back(registry.readString());
+        if (registry.version >= MarshalledTextAsBlob)
+            readTextBlob(registry, static_cast<std::size_t>(nums[4]), textBytes, store.texts);
+        else
+            for (std::int32_t i = 0; i < nums[4] && !reader.hasFailed(); i++)
+                store.texts.push_back(registry.readString());
     }
     alignIfTextFirst();
     store.numberlessNames.resize(static_cast<std::size_t>(nums[0]));

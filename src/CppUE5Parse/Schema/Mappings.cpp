@@ -35,6 +35,12 @@ struct TempType {
     std::uint32_t value = none;
     FName structName;
     FName enumName;
+
+    //! Names are equal without their case, but each type keeps the exact text of its file.
+    bool operator==(const TempType& other) const {
+        return type == other.type && inner == other.inner && value == other.value && structName == other.structName && enumName == other.enumName
+               && structName.getText().data() == other.structName.getText().data() && enumName.getText().data() == other.enumName.getText().data();
+    }
 };
 
 struct TempProperty {
@@ -56,6 +62,13 @@ struct TempStruct {
 struct NameHash {
     using is_avalanching = void;
     std::uint64_t operator()(const FName& name) const noexcept { return name.getHash() ^ name.getNumber(); }
+};
+
+struct TypeHash {
+    std::uint64_t operator()(const TempType& type) const noexcept {
+        std::uint64_t children = (std::uint64_t(type.inner) << 32) | type.value;
+        return (children * 0x9E3779B97F4A7C15ull + static_cast<std::uint64_t>(type.type)) ^ type.structName.getHash() ^ (type.enumName.getHash() << 1);
+    }
 };
 
 class UsmapReader {
@@ -100,13 +113,16 @@ public:
         default:
             break;
         }
-        types.push_back(type);
-        return static_cast<std::uint32_t>(types.size() - 1);
+        auto [found, inserted] = typeIndex.try_emplace(type, static_cast<std::uint32_t>(types.size()));
+        if (inserted)
+            types.push_back(type);
+        return found->second;
     }
 
     ByteReader reader;
     EUsmapVersion version;
     std::span<const FName> names;
+    ankerl::unordered_dense::map<TempType, std::uint32_t, TypeHash> typeIndex;
 };
 
 FName makeName(std::string_view text) {
@@ -318,22 +334,6 @@ Result<Mappings> parseMappings(std::span<const std::byte> file, const Codecs& co
         auto found = mappings.index->structs.find(schema.superName);
         if (found != mappings.index->structs.end())
             schema.super = &mappings.structs[found->second];
-    }
-    std::vector<FName> chain;
-    for (StructSchema& schema : mappings.structs) {
-        chain.clear();
-        const StructSchema* current = &schema;
-        for (int depth = 0; depth < 64 && current != nullptr; depth++) {
-            chain.push_back(current->name);
-            if (current->superName.isNone())
-                break;
-            if (current->super == nullptr)
-                chain.push_back(current->superName);
-            current = current->super;
-        }
-        std::span<FName> stored = mappings.storage->allocate<FName>(chain.size());
-        std::copy(chain.begin(), chain.end(), stored.begin());
-        schema.nameChain = stored;
     }
     mappings.enums.resize(tempEnums.size());
     for (std::size_t i = 0; i < tempEnums.size(); i++) {

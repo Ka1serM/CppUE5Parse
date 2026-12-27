@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -92,10 +93,10 @@ TEST(earlyAccessZenHeaderSizeIsFirst) {
 
 TEST(earlyAccessZenHeaderReadsExportHashes) {
     std::vector<std::byte> bytes = writeEarlyAccessHeader();
-    auto header = parseZenPackageHeader(bytes, EGame::GAME_UE5_EA_Legacy, nullptr, {});
+    auto header = parseZenPackageHeader(bytes, EGame::GAME_UE5_EA_Legacy, std::nullopt, {});
     REQUIRE(header.has_value());
     CHECK(header->common.name.getText() == "Pkg1");
-    CHECK(header->exportHashInImportIndex);
+    CHECK(header->importKind == ue5parse::PackageImportKind::HashInIndex);
     REQUIRE(header->imports.size() == 1);
     CHECK(header->imports[0].getImportedPublicExportHashIndex() == importedExportHash);
     CHECK(header->importedPublicExportHashes.empty());
@@ -108,5 +109,5 @@ TEST(earlyAccessZenHeaderReadsExportHashes) {
 }
 
 TEST(earlyAccessZenHeaderNeedsEarlyAccessGame) {
-    CHECK(!parseZenPackageHeader(writeEarlyAccessHeader(), EGame::GAME_UE5_0, nullptr, {}).has_value());
+    CHECK(!parseZenPackageHeader(writeEarlyAccessHeader(), EGame::GAME_UE5_0, std::nullopt, {}).has_value());
 }

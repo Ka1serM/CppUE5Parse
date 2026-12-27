@@ -10,6 +10,7 @@
 
 #include "CppUE5Parse/Core/Arena.h"
 #include "CppUE5Parse/Core/FName.h"
+#include "CppUE5Parse/Core/HashIndex.h"
 #include "CppUE5Parse/Core/Result.h"
 #include "CppUE5Parse/Package/ZenTypes.h"
 #include "CppUE5Parse/VFS/FileSystem.h"
@@ -32,17 +33,20 @@ public:
 
 private:
     friend Result<ScriptObjects> parseScriptObjects(std::span<const std::byte> chunk);
-    struct Index;
+    friend Result<ScriptObjects> parseUE4ScriptObjects(std::vector<std::byte> names, std::size_t nameHashesSize, std::span<const std::byte> loadMeta);
+
+    Result<void> readEntries(ByteReader& reader);
 
     std::unique_ptr<Arena> storage;
     std::vector<std::byte> data;
     std::vector<FName> names;
     std::vector<FScriptObjectEntry> entries;
-    std::unique_ptr<Index> index;
+    HashIndex index;
 };
 
 Result<ScriptObjects> parseScriptObjects(std::span<const std::byte> chunk);
-Result<ScriptObjects> readScriptObjects(const FileSystem& files, std::stop_token stop = {});
+Result<ScriptObjects> parseUE4ScriptObjects(std::vector<std::byte> names, std::size_t nameHashesSize, std::span<const std::byte> loadMeta);
+Result<ScriptObjects> readScriptObjects(const FileSystem& files, EGame game, std::stop_token stop = {});
 
 struct PackageStoreEntry {
     std::span<const FPackageId> importedPackages;
@@ -57,10 +61,8 @@ public:
     PackageStore& operator=(PackageStore&&) noexcept;
     ~PackageStore();
 
-    const PackageStoreEntry* find(std::uint32_t archive, FPackageId id) const;
-    std::optional<std::uint32_t> findIndex(std::uint32_t archive, FPackageId id) const;
-    const PackageStoreEntry& getEntry(std::uint32_t index) const { return entries[index]; }
-    std::size_t getEntryCount() const { return entries.size(); }
+    std::optional<PackageStoreEntry> find(std::uint32_t archive, FPackageId id) const;
+    std::size_t getEntryCount() const { return entryCount; }
     std::span<const ArchiveProblem> getProblems() const { return problems; }
 
 private:
@@ -68,7 +70,7 @@ private:
     struct Container;
 
     std::vector<std::unique_ptr<Container>> containers;
-    std::vector<PackageStoreEntry> entries;
+    std::size_t entryCount = 0;
     std::vector<ArchiveProblem> problems;
 };
 

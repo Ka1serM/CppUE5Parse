@@ -10,6 +10,22 @@ namespace {
 
 constexpr std::size_t maxNameLength = 1024;
 
+struct NameEntryHeader {
+    std::uint8_t high;
+    std::uint8_t low;
+
+    bool isWide() const { return (high & 0x80) != 0; }
+    std::size_t getByteCount() const {
+        std::size_t length = (std::size_t(high & 0x7F) << 8) | low;
+        return isWide() ? length * 2 : length;
+    }
+};
+
+FName makeNameEntry(std::span<const std::byte> bytes, bool wide, Arena& storage) {
+    std::string_view text = StringView(bytes, wide).toUtf8(storage);
+    return FName(text, hashName(text), 0);
+}
+
 }
 
 FPackageId FPackageId::fromName(std::string_view packageName) {
@@ -43,16 +59,32 @@ Result<std::vector<FName>> readNameBatch(ByteReader& reader, Arena& storage) {
     names.reserve(count);
     std::size_t position = 0;
     for (std::uint32_t i = 0; i < count; i++) {
-        std::uint8_t high = static_cast<std::uint8_t>(headers[i * 2]);
-        std::uint8_t low = static_cast<std::uint8_t>(headers[i * 2 + 1]);
-        bool wide = (high & 0x80) != 0;
-        std::size_t length = (std::size_t(high & 0x7F) << 8) | low;
-        std::size_t bytes = wide ? length * 2 : length;
+        const NameEntryHeader header{static_cast<std::uint8_t>(headers[i * 2]), static_cast<std::uint8_t>(headers[i * 2 + 1])};
+        const std::size_t bytes = header.getByteCount();
         if (bytes > strings.size() - position)
             return fail(ErrorCode::InvalidData, "readNameBatch.strings");
-        std::string_view text = StringView(strings.subspan(position, bytes), wide).toUtf8(storage);
+        names.push_back(makeNameEntry(strings.subspan(position, bytes), header.isWide(), storage));
         position += bytes;
-        names.push_back(FName(text, hashName(text), 0));
+    }
+    return names;
+}
+
+Result<std::vector<FName>> readUE4NameBatch(std::span<const std::byte> bytes, std::size_t hashesSize, Arena& storage) {
+    //! The first hash is the version of the hash algorithm.
+    const std::size_t count = hashesSize < 8 ? 0 : hashesSize / 8 - 1;
+    if (count > bytes.size() / sizeof(NameEntryHeader))
+        return fail(ErrorCode::ReadPastEnd, "readUE4NameBatch.count");
+    std::vector<FName> names;
+    names.reserve(count);
+    ByteReader reader{bytes};
+    for (std::size_t i = 0; i < count; i++) {
+        const NameEntryHeader header = reader.read<NameEntryHeader>();
+        if (header.isWide())
+            reader.align(2);
+        const std::span<const std::byte> text = reader.readBytes(header.getByteCount());
+        if (reader.hasFailed())
+            return std::unexpected(reader.getError());
+        names.push_back(makeNameEntry(text, header.isWide(), storage));
     }
     return names;
 }

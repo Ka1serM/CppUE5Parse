@@ -15,6 +15,33 @@ namespace {
 
 constexpr std::uint32_t exportCommandSerialize = 1;
 constexpr std::uint32_t packageFilterEditorOnly = 0x80000000;
+constexpr std::uint32_t packageUnversionedProperties = 0x2000;
+constexpr std::uint32_t inlineBulkDataSectionVersion = 4;
+
+struct UE4PackageSummary {
+    FMappedName name;
+    FMappedName sourceName;
+    std::uint32_t packageFlags;
+    std::uint32_t cookedHeaderSize;
+    std::int32_t nameMapNamesOffset;
+    std::int32_t nameMapNamesSize;
+    std::int32_t nameMapHashesOffset;
+    std::int32_t nameMapHashesSize;
+    std::int32_t importMapOffset;
+    std::int32_t exportMapOffset;
+    std::int32_t exportBundlesOffset;
+    std::int32_t graphDataOffset;
+    std::int32_t graphDataSize;
+    std::int32_t pad;
+
+    std::uint32_t getHeaderSize() const { return static_cast<std::uint32_t>(graphDataOffset) + static_cast<std::uint32_t>(graphDataSize); }
+};
+static_assert(sizeof(UE4PackageSummary) == 64);
+
+struct UE4ExportBundleHeader {
+    std::uint32_t firstEntryIndex;
+    std::uint32_t entryCount;
+};
 
 struct ZenSummary {
     std::uint32_t hasVersioningInfo;
@@ -91,7 +118,23 @@ private:
     ankerl::unordered_dense::map<std::uint64_t, std::int32_t, IdHash> byValue;
 };
 
-Result<void> readExportOffsets(std::span<const std::byte> data, const ZenSummary& summary, EGame game, const PackageStoreEntry* storeEntry,
+Result<std::uint64_t> placeExports(std::span<const FExportBundleEntry> entries, std::uint32_t firstEntry, std::uint32_t entryCount, std::uint64_t position,
+                                   std::span<const FExportMapEntry> exportMap, std::vector<PackageExport>& exports) {
+    if (firstEntry > entries.size() || entryCount > entries.size() - firstEntry)
+        return fail(ErrorCode::InvalidData, "parseZenPackageHeader.bundle");
+    for (const FExportBundleEntry& entry : entries.subspan(firstEntry, entryCount)) {
+        if (entry.commandType != exportCommandSerialize)
+            continue;
+        if (entry.localExportIndex >= exportMap.size())
+            return fail(ErrorCode::InvalidData, "parseZenPackageHeader.bundleEntry");
+        exports[entry.localExportIndex].dataOffset = position;
+        exports[entry.localExportIndex].cookedOffset = exportMap[entry.localExportIndex].cookedSerialOffset;
+        position += exportMap[entry.localExportIndex].cookedSerialSize;
+    }
+    return position;
+}
+
+Result<void> readExportOffsets(std::span<const std::byte> data, const ZenSummary& summary, EGame game, const std::optional<PackageStoreEntry>& storeEntry,
                                std::span<const FExportMapEntry> exportMap, std::vector<PackageExport>& exports) {
     if (game >= EGame::GAME_UE5_3) {
         for (std::size_t i = 0; i < exportMap.size(); i++) {
@@ -100,7 +143,7 @@ Result<void> readExportOffsets(std::span<const std::byte> data, const ZenSummary
         }
         return {};
     }
-    std::uint32_t bundleCount = storeEntry != nullptr ? storeEntry->exportBundleCount : 1;
+    std::uint32_t bundleCount = storeEntry ? storeEntry->exportBundleCount : 1;
     std::int64_t entriesEnd = summary.graphDataOffset;
     std::size_t limit = data.size();
     if (!isRange(summary.exportBundleEntriesOffset, entriesEnd, sizeof(FExportBundleEntry), limit)
@@ -110,26 +153,112 @@ Result<void> readExportOffsets(std::span<const std::byte> data, const ZenSummary
     std::vector<FExportBundleHeader> bundles =
         copyRange<FExportBundleHeader>(data, summary.graphDataOffset, summary.graphDataOffset + std::int64_t(bundleCount) * 16);
     for (const FExportBundleHeader& bundle : bundles) {
-        if (bundle.firstEntryIndex > entries.size() || bundle.entryCount > entries.size() - bundle.firstEntryIndex)
-            return fail(ErrorCode::InvalidData, "parseZenPackageHeader.bundle");
-        std::uint64_t position = summary.headerSize + bundle.serialOffset;
-        for (std::uint32_t i = 0; i < bundle.entryCount; i++) {
-            const FExportBundleEntry& entry = entries[bundle.firstEntryIndex + i];
-            if (entry.commandType != exportCommandSerialize)
-                continue;
-            if (entry.localExportIndex >= exportMap.size())
-                return fail(ErrorCode::InvalidData, "parseZenPackageHeader.bundleEntry");
-            exports[entry.localExportIndex].dataOffset = position;
-            exports[entry.localExportIndex].cookedOffset = exportMap[entry.localExportIndex].cookedSerialOffset;
-            position += exportMap[entry.localExportIndex].cookedSerialSize;
-        }
+        Result<std::uint64_t> end =
+            placeExports(entries, bundle.firstEntryIndex, bundle.entryCount, summary.headerSize + bundle.serialOffset, exportMap, exports);
+        if (!end)
+            return std::unexpected(end.error());
     }
     return {};
+}
+
+std::uint64_t getInlineBulkDataMapOffset(std::uint32_t headerSize, std::span<const FExportMapEntry> exportMap, std::span<const FCellExportMapEntry> cells) {
+    std::uint64_t exportsEnd = 0;
+    for (const FExportMapEntry& entry : exportMap)
+        exportsEnd = std::max(exportsEnd, entry.cookedSerialOffset + entry.cookedSerialSize);
+    for (const FCellExportMapEntry& cell : cells)
+        exportsEnd = std::max(exportsEnd, cell.cookedSerialOffset + cell.cookedSerialSize);
+    return (headerSize + exportsEnd + 7) / 8 * 8;
+}
+
+void readExports(ZenPackageHeader& header, std::span<const FExportMapEntry> exportMap, std::span<const FName> globalNames) {
+    PackageHeader& common = header.common;
+    PackageIndexMapper mapper(header.imports);
+    common.exports.resize(exportMap.size());
+    header.publicExportHashes.resize(exportMap.size());
+    for (std::size_t i = 0; i < exportMap.size(); i++) {
+        const FExportMapEntry& entry = exportMap[i];
+        PackageExport& out = common.exports[i];
+        std::span<const FName> nameSource = entry.objectName.isGlobal() ? globalNames : std::span<const FName>(common.names);
+        out.name = makeName(nameSource, entry.objectName.getIndex(), entry.objectName.number);
+        out.outerIndex = mapper.map(entry.outerIndex);
+        out.classIndex = mapper.map(entry.classIndex);
+        out.superIndex = mapper.map(entry.superIndex);
+        out.templateIndex = mapper.map(entry.templateIndex);
+        out.objectFlags = entry.objectFlags;
+        out.serialSize = entry.cookedSerialSize;
+        header.publicExportHashes[i] = entry.publicExportHash;
+        //! The early access export map stores a 32-bit export hash before the object flags.
+        if (header.importKind == PackageImportKind::HashInIndex) {
+            header.publicExportHashes[i] = entry.publicExportHash & 0xFFFFFFFFu;
+            out.objectFlags = static_cast<std::uint32_t>(entry.publicExportHash >> 32);
+        }
+    }
+    common.importCount = header.imports.size();
+}
+
+Result<ZenPackageHeader> parseUE4PackageHeader(std::span<const std::byte> data, EGame game, const std::optional<PackageStoreEntry>& storeEntry,
+                                               std::span<const FName> globalNames) {
+    ZenPackageHeader header;
+    PackageHeader& common = header.common;
+    ByteReader reader{data};
+    const UE4PackageSummary summary = reader.read<UE4PackageSummary>();
+    if (reader.hasFailed())
+        return std::unexpected(reader.getError());
+    const std::uint32_t headerSize = summary.getHeaderSize();
+    if (headerSize > data.size() || headerSize < sizeof(UE4PackageSummary))
+        return fail(ErrorCode::InvalidData, "parseZenPackageHeader.headerSize");
+    std::span<std::byte> owned = common.storage->allocate<std::byte>(headerSize);
+    std::memcpy(owned.data(), data.data(), owned.size());
+    data = owned;
+
+    const std::uint32_t bundleCount = storeEntry ? storeEntry->exportBundleCount : 1;
+    const std::int64_t bundleEntriesOffset = summary.exportBundlesOffset + std::int64_t(bundleCount) * sizeof(UE4ExportBundleHeader);
+    const std::size_t limit = data.size();
+    if (!isRange(summary.nameMapNamesOffset, std::int64_t(summary.nameMapNamesOffset) + summary.nameMapNamesSize, 1, limit) || summary.nameMapHashesSize < 0
+        || !isRange(summary.importMapOffset, summary.exportMapOffset, sizeof(FPackageObjectIndex), limit)
+        || !isRange(summary.exportMapOffset, summary.exportBundlesOffset, sizeof(FExportMapEntry), limit)
+        || !isRange(bundleEntriesOffset, summary.graphDataOffset, sizeof(FExportBundleEntry), limit))
+        return fail(ErrorCode::InvalidData, "parseZenPackageHeader.offsets");
+
+    Result<std::vector<FName>> names =
+        readUE4NameBatch(data.subspan(static_cast<std::size_t>(summary.nameMapNamesOffset), static_cast<std::size_t>(summary.nameMapNamesSize)),
+                         static_cast<std::size_t>(summary.nameMapHashesSize), *common.storage);
+    if (!names)
+        return std::unexpected(names.error());
+    common.names = std::move(*names);
+    common.name = makeName(common.names, summary.name.getIndex(), summary.name.number);
+    common.unversionedProperties = (summary.packageFlags & packageUnversionedProperties) != 0;
+    common.filterEditorOnly = (summary.packageFlags & packageFilterEditorOnly) != 0;
+    common.packageFlags = summary.packageFlags;
+    common.fileVersion = getPackageFileVersion(game);
+
+    header.importKind = PackageImportKind::GlobalIndex;
+    header.imports = copyRange<FPackageObjectIndex>(data, summary.importMapOffset, summary.exportMapOffset);
+    if (storeEntry)
+        header.importedPackages.assign(storeEntry->importedPackages.begin(), storeEntry->importedPackages.end());
+    const std::vector<FExportMapEntry> exportMap = copyRange<FExportMapEntry>(data, summary.exportMapOffset, summary.exportBundlesOffset);
+    readExports(header, exportMap, globalNames);
+
+    const std::vector<UE4ExportBundleHeader> bundles = copyRange<UE4ExportBundleHeader>(data, summary.exportBundlesOffset, bundleEntriesOffset);
+    const std::vector<FExportBundleEntry> entries = copyRange<FExportBundleEntry>(data, bundleEntriesOffset, summary.graphDataOffset);
+    std::uint64_t position = headerSize;
+    for (const UE4ExportBundleHeader& bundle : bundles) {
+        Result<std::uint64_t> end = placeExports(entries, bundle.firstEntryIndex, bundle.entryCount, position, exportMap, common.exports);
+        if (!end)
+            return std::unexpected(end.error());
+        position = *end;
+    }
+    return header;
 }
 
 }
 
 std::uint32_t peekZenHeaderSize(std::span<const std::byte> summary, EGame game) {
+    if (game < EGame::GAME_UE5_0) {
+        ByteReader reader{summary};
+        const UE4PackageSummary header = reader.read<UE4PackageSummary>();
+        return reader.hasFailed() ? 0 : header.getHeaderSize();
+    }
     if (summary.size() < 8)
         return 0;
     std::uint32_t size;
@@ -137,13 +266,17 @@ std::uint32_t peekZenHeaderSize(std::span<const std::byte> summary, EGame game) 
     return size;
 }
 
-Result<ZenPackageHeader> parseZenPackageHeader(std::span<const std::byte> data, EGame game, const PackageStoreEntry* storeEntry,
+Result<ZenPackageHeader> parseZenPackageHeader(std::span<const std::byte> data, EGame game, const std::optional<PackageStoreEntry>& storeEntry,
                                                std::span<const FName> globalNames) {
+    if (game < EGame::GAME_UE5_0)
+        return parseUE4PackageHeader(data, game, storeEntry, globalNames);
     ZenPackageHeader header;
     PackageHeader& common = header.common;
     ByteReader reader{data};
 
     const bool bEarlyAccess = usesEarlyAccessZenFormat(game);
+    if (bEarlyAccess)
+        header.importKind = PackageImportKind::HashInIndex;
     ZenSummary summary;
     summary.hasVersioningInfo = bEarlyAccess ? 0 : reader.read<std::uint32_t>();
     summary.headerSize = reader.read<std::uint32_t>();
@@ -179,8 +312,9 @@ Result<ZenPackageHeader> parseZenPackageHeader(std::span<const std::byte> data, 
     common.filterEditorOnly = (summary.packageFlags & packageFilterEditorOnly) != 0;
     common.packageFlags = summary.packageFlags;
     common.fileVersion = getPackageFileVersion(game);
+    std::uint32_t zenVersion = 0;
     if (summary.hasVersioningInfo != 0) {
-        reader.skip(sizeof(std::uint32_t));
+        zenVersion = reader.read<std::uint32_t>();
         common.fileVersion.fileVersionUE4 = reader.read<std::int32_t>();
         common.fileVersion.fileVersionUE5 = reader.read<std::int32_t>();
         reader.skip(sizeof(std::int32_t));
@@ -204,7 +338,11 @@ Result<ZenPackageHeader> parseZenPackageHeader(std::span<const std::byte> data, 
     common.names = std::move(*names);
     common.name = makeName(common.names, summary.name.getIndex(), summary.name.number);
 
-    if ((game >= EGame::GAME_UE5_2 && common.fileVersion >= V::DATA_RESOURCES) || game == EGame::GAME_TheFirstDescendant) {
+    //! An unversioned UE 6 package has no version; without a bulk data map the export hashes follow the names directly.
+    const std::int64_t gapAfterNames = summary.importedPublicExportHashesOffset - static_cast<std::int64_t>(reader.getPosition());
+    const bool hasInlineBulkDataSection = summary.hasVersioningInfo != 0 ? zenVersion >= inlineBulkDataSectionVersion
+                                                                         : game >= EGame::GAME_UE6_0 && gapAfterNames < std::int64_t(sizeof(std::int64_t));
+    if ((!hasInlineBulkDataSection && game >= EGame::GAME_UE5_2 && common.fileVersion >= V::DATA_RESOURCES) || game == EGame::GAME_TheFirstDescendant) {
         if (game >= EGame::GAME_UE5_4) {
             std::uint64_t pad = reader.read<std::uint64_t>();
             if (pad > 8)
@@ -231,40 +369,21 @@ Result<ZenPackageHeader> parseZenPackageHeader(std::span<const std::byte> data, 
     header.importedPublicExportHashes = copyRange<std::uint64_t>(data, summary.importedPublicExportHashesOffset, summary.importMapOffset);
     header.imports = copyRange<FPackageObjectIndex>(data, summary.importMapOffset, summary.exportMapOffset);
     std::vector<FExportMapEntry> exportMap = copyRange<FExportMapEntry>(data, summary.exportMapOffset, cellImportMapOffset);
-    if (storeEntry != nullptr)
+    if (hasInlineBulkDataSection)
+        header.bulkDataMapOffset = getInlineBulkDataMapOffset(summary.headerSize, exportMap,
+                                                              copyRange<FCellExportMapEntry>(data, cellExportMapOffset, summary.exportBundleEntriesOffset));
+    if (storeEntry)
         header.importedPackages.assign(storeEntry->importedPackages.begin(), storeEntry->importedPackages.end());
 
     if (summary.importedPackageNamesOffset > 0 && static_cast<std::uint32_t>(summary.importedPackageNamesOffset) < summary.headerSize) {
-        Result<std::vector<FName>> importedNames = readImportedPackageNames(data.subspan(static_cast<std::size_t>(summary.importedPackageNamesOffset)),
-                                                                            *common.storage);
+        Result<std::vector<FName>> importedNames =
+            readImportedPackageNames(data.subspan(static_cast<std::size_t>(summary.importedPackageNamesOffset)), *common.storage);
         if (!importedNames)
             return std::unexpected(importedNames.error());
         header.importedPackageNames = std::move(*importedNames);
     }
 
-    PackageIndexMapper mapper(header.imports);
-    common.exports.resize(exportMap.size());
-    header.publicExportHashes.resize(exportMap.size());
-    for (std::size_t i = 0; i < exportMap.size(); i++) {
-        const FExportMapEntry& entry = exportMap[i];
-        PackageExport& out = common.exports[i];
-        std::span<const FName> nameSource = entry.objectName.isGlobal() ? globalNames : std::span<const FName>(common.names);
-        out.name = makeName(nameSource, entry.objectName.getIndex(), entry.objectName.number);
-        out.outerIndex = mapper.map(entry.outerIndex);
-        out.classIndex = mapper.map(entry.classIndex);
-        out.superIndex = mapper.map(entry.superIndex);
-        out.templateIndex = mapper.map(entry.templateIndex);
-        out.objectFlags = entry.objectFlags;
-        out.serialSize = entry.cookedSerialSize;
-        header.publicExportHashes[i] = entry.publicExportHash;
-        //! The early access export map stores a 32-bit export hash before the object flags.
-        if (bEarlyAccess) {
-            header.publicExportHashes[i] = entry.publicExportHash & 0xFFFFFFFFu;
-            out.objectFlags = static_cast<std::uint32_t>(entry.publicExportHash >> 32);
-        }
-    }
-    common.importCount = header.imports.size();
-    header.exportHashInImportIndex = bEarlyAccess;
+    readExports(header, exportMap, globalNames);
     Result<void> offsets = readExportOffsets(data, summary, game, storeEntry, exportMap, common.exports);
     if (!offsets)
         return std::unexpected(offsets.error());
@@ -279,8 +398,8 @@ struct ZenPackage::HashLookup {
 ZenPackage::ZenPackage(const FileProvider& provider, ChunkLocation chunk, FPackageId id, ZenPackageHeader header)
     : Package(provider, std::move(header.common)), chunk(chunk), id(id), imports(std::move(header.imports)),
       importedPublicExportHashes(std::move(header.importedPublicExportHashes)), importedPackages(std::move(header.importedPackages)),
-      importedPackageNames(std::move(header.importedPackageNames)),       publicExportHashes(std::move(header.publicExportHashes)), exportHashInImportIndex(header.exportHashInImportIndex), imported(std::make_unique<std::atomic<const Package*>[]>(importedPackages.size())),
-      hashLookup(std::make_unique<HashLookup>()) {}
+      importedPackageNames(std::move(header.importedPackageNames)), publicExportHashes(std::move(header.publicExportHashes)), importKind(header.importKind),
+      imported(std::make_unique<std::atomic<const Package*>[]>(importedPackages.size())), hashLookup(std::make_unique<HashLookup>()) {}
 
 ZenPackage::~ZenPackage() = default;
 
@@ -321,24 +440,47 @@ ResolvedObject ZenPackage::resolveImport(std::size_t importIndex, std::stop_toke
     }
     if (!index.isPackageImport())
         return {};
+    if (importKind == PackageImportKind::GlobalIndex)
+        return resolveGlobalImport(importIndex, stop);
+    const bool exportHashInImportIndex = importKind == PackageImportKind::HashInIndex;
     std::uint32_t packageIndex = index.getImportedPackageIndex();
     std::uint32_t hashIndex = index.getImportedPublicExportHashIndex();
     if (packageIndex >= importedPackages.size() || (!exportHashInImportIndex && hashIndex >= importedPublicExportHashes.size()))
         return {};
-    const Package* other = imported[packageIndex].load(std::memory_order_acquire);
-    if (other == nullptr) {
-        Result<const Package*> loaded = getProvider().loadPackage(importedPackages[packageIndex], stop);
-        if (!loaded && loaded.error().code == ErrorCode::MissingPackage)
-            return ResolvedObject::makeMissingImport(this, static_cast<std::uint32_t>(importIndex));
-        if (!loaded)
-            return {};
-        other = *loaded;
-        imported[packageIndex].store(other, std::memory_order_release);
-    }
-    std::int64_t exportIndex = other->findExportByPublicHash(exportHashInImportIndex ? hashIndex : importedPublicExportHashes[hashIndex]);
+    Result<const Package*> other = loadImportedPackage(packageIndex, stop);
+    if (!other && other.error().code == ErrorCode::MissingPackage)
+        return ResolvedObject::makeMissingImport(this, static_cast<std::uint32_t>(importIndex));
+    if (!other)
+        return {};
+    std::int64_t exportIndex = (*other)->findExportByPublicHash(exportHashInImportIndex ? hashIndex : importedPublicExportHashes[hashIndex]);
     if (exportIndex < 0)
         return {};
-    return ResolvedObject::makeExport(other, static_cast<std::uint32_t>(exportIndex));
+    return ResolvedObject::makeExport(*other, static_cast<std::uint32_t>(exportIndex));
+}
+
+Result<const Package*> ZenPackage::loadImportedPackage(std::size_t packageIndex, std::stop_token stop) const {
+    if (const Package* loaded = imported[packageIndex].load(std::memory_order_acquire))
+        return loaded;
+    Result<const Package*> loaded = getProvider().loadPackage(importedPackages[packageIndex], stop);
+    if (loaded)
+        imported[packageIndex].store(*loaded, std::memory_order_release);
+    return loaded;
+}
+
+//! A UE 4 import does not say which imported package has its export, so each one is searched.
+ResolvedObject ZenPackage::resolveGlobalImport(std::size_t importIndex, std::stop_token stop) const {
+    bool missing = false;
+    for (std::size_t i = 0; i < importedPackages.size(); i++) {
+        const Result<const Package*> other = loadImportedPackage(i, stop);
+        if (!other) {
+            missing |= other.error().code == ErrorCode::MissingPackage;
+            continue;
+        }
+        const std::int64_t exportIndex = (*other)->findExportByPublicHash(imports[importIndex].value);
+        if (exportIndex >= 0)
+            return ResolvedObject::makeExport(*other, static_cast<std::uint32_t>(exportIndex));
+    }
+    return missing ? ResolvedObject::makeMissingImport(this, static_cast<std::uint32_t>(importIndex)) : ResolvedObject();
 }
 
 ResolvedObject ZenPackage::resolve(std::int32_t packageIndex, std::stop_token stop) const {
@@ -354,6 +496,10 @@ ResolvedObject ZenPackage::resolve(std::int32_t packageIndex, std::stop_token st
 void ZenPackage::appendImportPathName(std::size_t importIndex, std::string& out) const {
     if (importIndex >= imports.size() || !imports[importIndex].isPackageImport())
         return;
+    if (importKind == PackageImportKind::GlobalIndex) {
+        out += std::format("global import {:016X}", imports[importIndex].value);
+        return;
+    }
     const std::uint32_t packageIndex = imports[importIndex].getImportedPackageIndex();
     if (packageIndex < importedPackageNames.size()) {
         importedPackageNames[packageIndex].appendTo(out);
@@ -367,6 +513,9 @@ bool ZenPackage::resolveLoads(std::int32_t packageIndex) const {
     const FPackageObjectIndex* import = findImport(packageIndex);
     if (import == nullptr || !import->isPackageImport())
         return false;
+    if (importKind == PackageImportKind::GlobalIndex)
+        return std::ranges::any_of(std::span(this->imported.get(), importedPackages.size()),
+                                   [](const std::atomic<const Package*>& package) { return package.load(std::memory_order_acquire) == nullptr; });
     const std::uint32_t imported = import->getImportedPackageIndex();
     if (imported >= importedPackages.size())
         return false;
@@ -385,7 +534,7 @@ Result<void> ZenPackage::readExportData(std::uint64_t offset, std::span<std::byt
 }
 
 std::optional<ChunkLocation> ZenPackage::findBulkData(EIoChunkType type, std::uint8_t cookedIndex) const {
-    return getProvider().getFiles().findChunk(FIoChunkId::create(id.value, cookedIndex, type));
+    return getProvider().getFiles().findChunk(FIoChunkId::create(id.value, cookedIndex, type, getProvider().getGame()));
 }
 
 std::optional<std::uint64_t> ZenPackage::getBulkDataSize(EIoChunkType type, std::uint8_t cookedIndex) const {

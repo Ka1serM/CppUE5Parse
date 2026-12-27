@@ -5,6 +5,8 @@
 
 #include <ankerl/unordered_dense.h>
 #include <oneapi/tbb/collaborative_call_once.h>
+#include <oneapi/tbb/concurrent_unordered_map.h>
+#include <oneapi/tbb/task_arena.h>
 
 #include "CppUE5Parse/Package/LegacyPackage.h"
 #include "CppUE5Parse/Package/Package.h"
@@ -49,10 +51,26 @@ bool hasIoStore(const FileSystem& files) {
     return false;
 }
 
+Result<std::vector<FBulkDataMapEntry>> readInlineBulkDataMap(const FileSystem& files, ChunkLocation location, std::uint64_t offset, std::uint64_t chunkSize) {
+    std::int64_t mapSize = 0;
+    if (offset > chunkSize || chunkSize - offset < sizeof(mapSize))
+        return fail(ErrorCode::ReadPastEnd, "FileProvider.loadPackage.bulkDataMap", offset);
+    Result<void> read = files.readChunk(location, offset, std::as_writable_bytes(std::span(&mapSize, 1)));
+    if (!read)
+        return std::unexpected(read.error());
+    if (mapSize < 0 || static_cast<std::uint64_t>(mapSize) > chunkSize - offset - sizeof(mapSize) || mapSize % sizeof(FBulkDataMapEntry) != 0)
+        return fail(ErrorCode::InvalidData, "FileProvider.loadPackage.bulkDataMap", offset);
+    std::vector<FBulkDataMapEntry> map(static_cast<std::size_t>(mapSize) / sizeof(FBulkDataMapEntry));
+    read = files.readChunk(location, offset + sizeof(mapSize), std::as_writable_bytes(std::span(map)));
+    if (!read)
+        return std::unexpected(read.error());
+    return map;
+}
+
 }
 
 struct FileProvider::Cache {
-    std::unique_ptr<PackageSlot[]> packages;
+    tbb::concurrent_unordered_map<std::uint64_t, PackageSlot, IdHash> packages;
     tbb::collaborative_once_flag legacyOnce;
     std::vector<FileEntry> legacyFiles;
     std::vector<std::string> legacyNames;
@@ -63,7 +81,11 @@ struct FileProvider::Cache {
     ankerl::unordered_dense::map<std::string, std::unique_ptr<RegistrySlot>> registries;
 };
 
-Result<MountedGame> mount(MountOptions options, std::stop_token stop) {
+namespace {
+
+constexpr int maxMountThreads = 4;
+
+Result<MountedGame> mountArchives(MountOptions& options, std::stop_token stop) {
     std::unique_ptr<Codecs> codecs = options.codecs != nullptr ? std::move(options.codecs) : std::make_unique<Codecs>();
     Mappings mappings;
     if (options.mappings != nullptr) {
@@ -80,7 +102,7 @@ Result<MountedGame> mount(MountOptions options, std::stop_token stop) {
     FileSystem files(std::move(*set));
     if (stop.stop_requested())
         return fail(ErrorCode::Cancelled, "mount");
-    Result<ScriptObjects> scripts = hasIoStore(files) ? readScriptObjects(files, stop) : ScriptObjects();
+    Result<ScriptObjects> scripts = hasIoStore(files) ? readScriptObjects(files, options.game, stop) : ScriptObjects();
     if (!scripts)
         return std::unexpected(scripts.error());
     Result<PackageStore> store = readPackageStore(files, options.game, stop);
@@ -89,9 +111,13 @@ Result<MountedGame> mount(MountOptions options, std::stop_token stop) {
     return MountedGame{std::move(files), std::move(mappings), std::move(*scripts), std::move(*store), options.game, std::move(options.gameData)};
 }
 
-FileProvider::FileProvider(MountedGame game) : game(std::move(game)), cache(std::make_unique<Cache>()) {
-    cache->packages = std::make_unique<PackageSlot[]>(this->game.packageStore.getEntryCount());
 }
+
+Result<MountedGame> mount(MountOptions options, std::stop_token stop) {
+    return tbb::task_arena(maxMountThreads).execute([&] { return mountArchives(options, stop); });
+}
+
+FileProvider::FileProvider(MountedGame game) : game(std::move(game)), cache(std::make_unique<Cache>()) {}
 
 FileProvider::~FileProvider() = default;
 
@@ -102,14 +128,14 @@ Result<const Package*> FileProvider::loadPackage(std::string_view path, std::sto
 Result<const Package*> FileProvider::loadPackage(FPackageId id, std::stop_token stop) const {
     if (stop.stop_requested())
         return fail(ErrorCode::Cancelled, "FileProvider.loadPackage");
-    std::optional<ChunkLocation> location = game.files.findChunk(FIoChunkId::create(id.value, 0, EIoChunkType::ExportBundleData));
+    std::optional<ChunkLocation> location = game.files.findChunk(FIoChunkId::create(id.value, 0, EIoChunkType::ExportBundleData, game.game));
     if (!location)
         return loadLegacyPackage(id, stop);
-    std::optional<std::uint32_t> index = game.packageStore.findIndex(location->archive, id);
-    if (!index)
+    std::optional<PackageStoreEntry> entry = game.packageStore.find(location->archive, id);
+    if (!entry)
         return fail(ErrorCode::MissingPackage, "FileProvider.loadPackage.store");
-    PackageSlot& slot = cache->packages[*index];
-    tbb::collaborative_call_once(slot.once, [&] { slot.result = readPackage(id, *location, game.packageStore.getEntry(*index)); });
+    PackageSlot& slot = cache->packages[id.value];
+    tbb::collaborative_call_once(slot.once, [&] { slot.result = readPackage(id, *location, *entry); });
     if (!slot.result)
         return std::unexpected(slot.result.error());
     return slot.result->get();
@@ -127,7 +153,8 @@ void FileProvider::indexLegacyPackages() const {
                 cache->textureFileCaches.try_emplace(FPackageId::fromName(*cacheName).value, file);
                 continue;
             }
-            std::optional<std::string> name = unreal3 ? getUE3PackageName(game.files.getFileName(file)) : getLegacyPackageName(game.files.writePath(file, buffer));
+            std::optional<std::string> name =
+                unreal3 ? getUE3PackageName(game.files.getFileName(file)) : getLegacyPackageName(game.files.writePath(file, buffer));
             if (!name)
                 continue;
             auto [found, inserted] = cache->legacyById.try_emplace(FPackageId::fromName(*name).value, static_cast<std::uint32_t>(cache->legacyFiles.size()));
@@ -204,9 +231,15 @@ Result<std::unique_ptr<Package>> FileProvider::readPackage(FPackageId id, ChunkL
             return std::unexpected(read.error());
     }
     bytes.resize(headerSize);
-    Result<ZenPackageHeader> header = parseZenPackageHeader(bytes, game.game, &entry, game.scriptObjects.getNames());
+    Result<ZenPackageHeader> header = parseZenPackageHeader(bytes, game.game, entry, game.scriptObjects.getNames());
     if (!header)
         return std::unexpected(header.error());
+    if (header->bulkDataMapOffset && size > headerSize) {
+        Result<std::vector<FBulkDataMapEntry>> map = readInlineBulkDataMap(game.files, location, *header->bulkDataMapOffset, size);
+        if (!map)
+            return std::unexpected(map.error());
+        header->common.bulkDataMap = std::move(*map);
+    }
     return std::make_unique<ZenPackage>(*this, location, id, std::move(*header));
 }
 

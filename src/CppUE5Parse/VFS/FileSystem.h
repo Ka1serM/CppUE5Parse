@@ -106,6 +106,11 @@ public:
 
 private:
     struct Tables;
+
+    void indexChunks();
+    void indexFiles();
+    const FIoChunkId& getChunkId(ChunkLocation location) const;
+
     ArchiveSet set;
     std::vector<FileEntry> files;
     std::unique_ptr<Tables> tables;

@@ -4,9 +4,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <span>
-#include <string>
 #include <stop_token>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -35,10 +36,24 @@ enum class EIoChunkType : std::uint8_t {
     PackageResource = 13,
 };
 
+//! UE 4.26 and 4.27 number the chunk types differently and store the script objects in several global chunks.
+enum class EIoChunkTypeUE4 : std::uint8_t {
+    ExportBundleData = 2,
+    BulkData = 3,
+    OptionalBulkData = 4,
+    MemoryMappedBulkData = 5,
+    LoaderInitialLoadMeta = 7,
+    LoaderGlobalNames = 8,
+    LoaderGlobalNameHashes = 9,
+    ContainerHeader = 10,
+};
+
 struct FIoChunkId {
     std::uint8_t bytes[12] = {};
 
     static FIoChunkId create(std::uint64_t id, std::uint16_t index, EIoChunkType type);
+    static FIoChunkId create(std::uint64_t id, std::uint16_t index, EIoChunkType type, EGame game);
+    static FIoChunkId createUE4(std::uint64_t id, EIoChunkTypeUE4 type);
     std::uint64_t getId() const;
     std::uint16_t getIndex() const { return static_cast<std::uint16_t>((bytes[8] << 8) | bytes[9]); }
     EIoChunkType getType() const { return static_cast<EIoChunkType>(bytes[11]); }
@@ -59,9 +74,11 @@ enum class EIoStoreTocVersion : std::uint8_t {
     ReplaceIoChunkHashWithIoHash,
     AddedSourceHashes,
     ContainerEncryptionMethod,
+    TocPatchFlags,
+    EncryptedTocSections,
 };
 
-enum class EIoContainerFlags : std::uint8_t { None = 0, Compressed = 1, Encrypted = 2, Signed = 4, Indexed = 8, OnDemand = 16 };
+enum class EIoContainerFlags : std::uint8_t { None = 0, Compressed = 1, Encrypted = 2, Signed = 4, Indexed = 8, OnDemand = 16, Patch = 32 };
 
 struct FIoStoreTocCompressedBlockEntry {
     std::uint64_t offset;
@@ -87,6 +104,27 @@ struct FIoFileIndexEntry {
     std::uint32_t userData;
 };
 
+//! Fortnite has 54 MB of block entries, so a page of them stays on disk until a chunk needs it.
+class TocBlockTable {
+public:
+    TocBlockTable() = default;
+    TocBlockTable(std::uint64_t tableOffset, std::size_t count, std::size_t stride);
+
+    std::size_t getCount() const { return count; }
+    Result<FIoStoreTocCompressedBlockEntry> getBlock(const FileSource& file, std::size_t index) const;
+
+private:
+    struct Page {
+        std::once_flag once;
+        Result<std::unique_ptr<std::byte[]>> entries;
+    };
+
+    std::uint64_t tableOffset = 0;
+    std::size_t count = 0;
+    std::size_t stride = 0;
+    std::unique_ptr<Page[]> pages;
+};
+
 class IoStoreToc {
 public:
     IoStoreToc() = default;
@@ -109,8 +147,8 @@ public:
     std::size_t getChunkCount() const { return chunkIds.size(); }
     const FIoChunkId& getChunkId(std::size_t index) const { return chunkIds[index]; }
     FIoOffsetAndLength getOffsetAndLength(std::size_t index) const;
-    std::size_t getBlockCount() const { return blockCount; }
-    FIoStoreTocCompressedBlockEntry getBlock(std::size_t index) const;
+    std::size_t getBlockCount() const { return blocks.getCount(); }
+    Result<FIoStoreTocCompressedBlockEntry> getBlock(std::size_t index) const { return blocks.getBlock(*file, index); }
     std::span<const std::byte> getIv(std::size_t index) const { return ivs.subspan(index * 12, 12); }
     std::size_t getCompressionMethodCount() const { return methodNames.size(); }
     std::string_view getCompressionMethodName(std::size_t index) const { return methodNames[index]; }
@@ -121,9 +159,10 @@ public:
     std::string_view getName() const { return name; }
 
 private:
-    friend Result<IoStoreToc> readTocFrom(const FileSource& file, EGame game);
+    friend Result<IoStoreToc> readToc(std::unique_ptr<FileSource> file, EGame game);
     friend class IoStoreContainer;
 
+    std::unique_ptr<FileSource> file;
     std::unique_ptr<std::byte[]> bytes;
     EIoStoreTocVersion version = EIoStoreTocVersion::Invalid;
     std::uint64_t containerId = 0;
@@ -137,10 +176,10 @@ private:
     std::span<const std::byte> offsetLengths;
     std::span<const std::byte> perfectHashSeeds;
     std::span<const std::byte> chunksWithoutPerfectHash;
-    std::span<const std::byte> blocks;
-    std::size_t blockCount = 0;
-    std::size_t blockStride = 12;
+    TocBlockTable blocks;
     std::span<const std::byte> ivs;
+    std::span<std::byte> encryptedChunkIds;
+    std::array<std::byte, 12> runtimeSectionIv{};
     std::vector<std::string_view> methodNames;
     std::vector<std::byte> directoryIndex;
     std::vector<std::byte> decodedOffsetLengths;
@@ -148,8 +187,7 @@ private:
     std::string name;
 };
 
-Result<IoStoreToc> readTocFrom(const FileSource& file, EGame game);
-Result<IoStoreToc> readToc(const FileSource& file, EGame game);
+Result<IoStoreToc> readToc(std::unique_ptr<FileSource> file, EGame game);
 
 class IoStoreContainer {
 public:
@@ -163,9 +201,12 @@ public:
     std::uint64_t getChunkSize(std::size_t index) const { return toc.getOffsetAndLength(index).length; }
 
     Result<void> read(std::size_t chunkIndex, std::uint64_t offset, std::span<std::byte> output, std::stop_token stop = {}) const;
+    Result<void> decryptChunkIds();
     Result<std::vector<std::byte>> takeDirectoryIndex();
 
 private:
+    DecryptRequest makeTocRequest(std::span<std::byte> data) const;
+
     IoStoreToc toc;
     std::vector<std::unique_ptr<FileSource>> partitions;
     std::vector<const Decompressor*> decompressors;

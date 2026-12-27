@@ -61,6 +61,7 @@ struct FExportMapEntry {
     FPackageObjectIndex classIndex;
     FPackageObjectIndex superIndex;
     FPackageObjectIndex templateIndex;
+    //! UE 4.26 and 4.27 store the global import index of the export here.
     std::uint64_t publicExportHash;
     std::uint32_t objectFlags;
     std::uint8_t filterFlags;
@@ -97,7 +98,19 @@ struct FExportBundleHeader {
 };
 static_assert(sizeof(FExportBundleHeader) == 16);
 
+struct FCellExportMapEntry {
+    std::uint64_t cookedSerialOffset;
+    std::uint64_t cookedSerialLayoutSize;
+    std::uint64_t cookedSerialSize;
+    FMappedName cppClassInfo;
+    std::uint64_t publicExportHash;
+};
+static_assert(sizeof(FCellExportMapEntry) == 40);
+
 Result<std::vector<FName>> readNameBatch(ByteReader& reader, Arena& storage);
+
+//! UE 4.26 and 4.27 store each header directly before its string and the hashes apart.
+Result<std::vector<FName>> readUE4NameBatch(std::span<const std::byte> bytes, std::size_t hashesSize, Arena& storage);
 
 FName makeName(std::span<const FName> names, std::uint32_t index, std::uint32_t number);
 
