@@ -78,7 +78,10 @@ FArchive& operator<<(FArchive& Ar, FReflectionCaptureMapBuildData& ReflectionCap
     else
         Ar << ReflectionCaptureMapBuildData.EncodedHDRCapturedData;
     //! Valorant and Tamas: Shadowveil append a byte array to the reflection capture data.
-    if (Game == EGame::GAME_Valorant || Game == EGame::GAME_TamasShadowveil)
+    if (Game == EGame::GAME_Valorant
+        && Ar.CustomVerAtLeast(FReflectionCaptureObjectVersion::GUID, FReflectionCaptureObjectVersion::StoreCompressedHDRCapturedData, EGame::GAME_Valorant))
+        Ar << ReflectionCaptureMapBuildData.CompressedHDRCapturedData;
+    if (Game == EGame::GAME_TamasShadowveil)
         Ar.SkipBytes(static_cast<int64>(Ar.ReadCount()));
     if (Game == EGame::GAME_LordOfMysteries)
         Ar.SkipBytes(4);

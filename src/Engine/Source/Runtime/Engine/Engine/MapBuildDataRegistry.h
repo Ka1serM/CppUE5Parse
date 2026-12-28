@@ -58,6 +58,8 @@ public:
     TArray<uint8> FullHDRCapturedData;
     TArray<uint8> EncodedHDRCapturedData;
     TObjectPtr<UTextureCube> EncodedCaptureData;
+    //! Valorant: the cubemap as RG11B10, mips largest first, each mip six faces.
+    TArray<uint8> CompressedHDRCapturedData;
 
     friend FArchive& operator<<(FArchive& Ar, FReflectionCaptureMapBuildData& ReflectionCaptureMapBuildData);
 };

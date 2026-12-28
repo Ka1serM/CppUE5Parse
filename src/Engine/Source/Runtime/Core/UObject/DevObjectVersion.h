@@ -78,6 +78,8 @@ struct FReflectionCaptureObjectVersion {
     static constexpr FGuid GUID{0x6B266CEC, 0x1EC74B8F, 0xA30BE4D9, 0x0942FC07};
     enum Type : int32 {
         MoveReflectionCaptureDataToMapBuildData = 1,
+        //! Valorant reads a reflection capture's CompressedHDR data from this version on.
+        StoreCompressedHDRCapturedData = 2,
     };
 };
 
